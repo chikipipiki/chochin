@@ -1,0 +1,57 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest] #, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 20
+          cache: npm
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm test
+
+  # The tests need Node 20+ (vitest 4); users run the bundle on Node 18+, so the bundle itself runs on 18.
+  bundle-node18:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest] #, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 18
+      - run: node plugins/chochin/lib/chochin.mjs help
+      - run: node plugins/chochin/lib/chochin.mjs lint
+      - run: node plugins/chochin/lib/chochin.mjs search hooks
+      - run: echo '{"cwd":"."}' | node plugins/chochin/lib/chochin.mjs hook session-start --harness claude
+      - run: echo '{"cwd":".","tool_name":"Read","tool_input":{"file_path":"src/hooks/engine.ts"}}' | node plugins/chochin/lib/chochin.mjs hook post-read --harness claude
+      - run: echo '{"cwd":".","workspacePaths":["."],"conversationId":"ci"}' | node plugins/chochin/lib/chochin.mjs hook session-start --harness agy
+
+  bundle:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 20
+          cache: npm
+      - run: npm ci
+      - run: npm run build
+      - name: The committed bundle matches the source
+        run: git diff --exit-code -- plugins/chochin/lib/chochin.mjs
+      - name: chochin's own records
+        run: node plugins/chochin/lib/chochin.mjs lint
