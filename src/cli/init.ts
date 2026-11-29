@@ -113,7 +113,7 @@ function lintSummary(root: string): string[] {
     )
   }
   if (!errors.every(isMarker)) {
-    lines.push("Errors in the records themselves are fixed through the chochin-maintain skill.")
+    lines.push("Errors in the records themselves are fixed through the maintain skill.")
   }
   return lines
 }

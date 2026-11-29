@@ -1,5 +1,5 @@
 ---
-name: chochin-init
+name: init
 description: Initialize Chochin in one or more git repositories (.chochin.yaml and docs/chochin/tags.yaml), run initial chochin lint, and configure skip paths.
 ---
 
@@ -23,7 +23,7 @@ Don't edit, commit or push anything the person hasn't asked for.
 4. If lint found errors in a repo, sort them by folder:
    - Markers in fixtures, test data, generated or vendored code: offer the `skip:` line for that repo's
      `.chochin.yaml` with those folders. On a yes, edit it and run `<chochin> -C <path> lint` again.
-   - Errors in the records themselves: those are fixed through the `chochin-maintain` skill.
+   - Errors in the records themselves: those are fixed through the `maintain` skill.
 
    If the Stop hook reports these errors when you finish, and the person hasn't picked a fix yet, answer it by
    saying the errors wait on their choice, not by editing.

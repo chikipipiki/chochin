@@ -1,5 +1,5 @@
 ---
-name: chochin-maintain
+name: maintain
 description: Maintain Architecture Decision Records (ADRs) with the chochin CLI — use when a design decision is settled, when a requested change contradicts an accepted ADR, when an undecided ADR is resolved, when code pointers move/rename/delete, when chochin lint fails, when Stop flags a long comment, when search reports unmapped keywords, or when asked to record, supersede, resolve, or deprecate an ADR.
 ---
 

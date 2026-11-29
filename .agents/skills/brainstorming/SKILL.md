@@ -56,7 +56,7 @@ Run in order. Each gate is the user's, not yours.
    - Keywords: `<word>` → `<tag>`, found via `<slug>`   (or "none")
    ```
 
-   Fill "Relies on" from the records that apply to the touched paths and a search of the records for the mechanism. A design that settles something someone could reinvent or undo names the slug it will be recorded under; the `chochin-maintain` skill writes it on sign-off. "Keywords" lists words a search reported as "Not keywords" that led to a record found another way; add them on sign-off too (`chochin-maintain` flow 8).
+   Fill "Relies on" from the records that apply to the touched paths and a search of the records for the mechanism. A design that settles something someone could reinvent or undo names the slug it will be recorded under; the `maintain` skill (`/chochin:maintain`) writes it on sign-off. "Keywords" lists words a search reported as "Not keywords" that led to a record found another way; add them on sign-off too (`/chochin:maintain` flow 8).
 6. **Sign-off** — get an explicit "yes" before writing anything.
 7. **Build** — implement the signed-off design end to end, held to the repo's active coding and design rules. Run the relevant deterministic checks (tests, lint, build) once to confirm it works; working correctly is the definition of done, not a separate step bolted on afterward.
 

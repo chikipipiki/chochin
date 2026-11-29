@@ -142,7 +142,7 @@ describe("pre-edit hook (claude)", () => {
     expect(context.split("\n")).toEqual([
       "Edit paused once: read the records that apply to src/service.cs (full record: read the file path shown or run `chochin show <slug>`), then send the edit again, changed if it needs to be. These won't pause an edit again this session (`chochin for <path>` lists them).",
       "  by-scope  [accepted]  By scope — Do the thing.  (docs/chochin/adr/by-scope.md; scope src/**/*.cs)",
-      "Follow the accepted records. If the change would contradict one, stop and ask; changing it means superseding it (chochin:chochin-maintain skill).",
+      "Follow the accepted records. If the change would contradict one, stop and ask; changing it means superseding it (chochin:maintain skill).",
     ])
   })
 
@@ -230,7 +230,7 @@ describe("post-read hook (claude)", () => {
     expect(claudePostRead(read(r, "src/service.cs"), { stateDir: stateDir() }).split("\n")).toEqual([
       "Records that apply to what you just read (each is told once; full record: read the file path shown or run `chochin show <slug>`; `chochin for <path>` lists them again):",
       "  a  [accepted]  A — Do the thing.  (docs/chochin/adr/a.md; scope src/**)",
-      "Follow the accepted records. If the change would contradict one, stop and ask; changing it means superseding it (chochin:chochin-maintain skill).",
+      "Follow the accepted records. If the change would contradict one, stop and ask; changing it means superseding it (chochin:maintain skill).",
     ])
   })
 
@@ -366,7 +366,7 @@ describe("stop hook (claude)", () => {
       const { block, reason } = claudeStop(input(r), { stateDir: stateDir() })
       expect(block).toBe(true)
       expect(reason.split("\n")).toEqual([
-        "1 comment(s) longer than 2 lines in or near your changes. Classify each one by the comment rule in RULES.md before finishing (chochin:chochin-maintain flow 7, Long comment):",
+        "1 comment(s) longer than 2 lines in or near your changes. Classify each one by the comment rule in RULES.md before finishing (chochin:maintain flow 7, Long comment):",
         "  src/a.ts:1  // one",
       ])
     })
@@ -622,8 +622,8 @@ describe("Antigravity (agy) adapter & deferred delivery", () => {
       const text = injectedText(raw)
       expect(text).toContain("This repo keeps its architecture decisions as records in docs/chochin/adr/ (chochin).")
       expect(text).toContain("node '/Users/dev/it'\\''s/plugins/chochin/lib/chochin.mjs' search <what it does>")
-      expect(text).toContain("chochin-maintain skill")
-      expect(text).not.toContain("chochin:chochin-maintain")
+      expect(text).toContain("maintain skill")
+      expect(text).not.toContain("chochin:maintain")
     })
 
     it("lists multiple distinct workspace repos when workspacePaths contains more than one ADR repo", () => {

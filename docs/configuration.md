@@ -6,7 +6,7 @@ Chochin requires **Node 18+** and **git**.
 
 The single plugin package at `plugins/chochin/` ships manifests for both **Claude Code** (`.claude-plugin/plugin.json`) and **Antigravity CLI (`agy`)** (`.antigravity-plugin/plugin.json` + root `hooks.json`), powered by one committed zero-install ESM bundle (`plugins/chochin/lib/chochin.mjs`).
 
-- Initialize a repository via the `chochin-init` skill or `chochin init`
+- Initialize a repository via `/chochin:init` or `chochin init`
 - Validate records in CI with `npx chochin lint` (or `node plugins/chochin/lib/chochin.mjs lint` inside this repo)
 - List all CLI commands with `chochin help`
 
@@ -31,8 +31,8 @@ All fields are optional. Place `.chochin.yaml` at the git root of each opted-in 
 
 ## Plugin Skills
 
-- **`chochin-init`** (`plugins/chochin/skills/chochin-init/SKILL.md`) — set up `.chochin.yaml` and `docs/chochin/tags.yaml` in one or more git repositories and triage initial `chochin lint` findings.
-- **`chochin-maintain`** (`plugins/chochin/skills/chochin-maintain/SKILL.md`) — record, supersede, resolve, deprecate, and repair ADRs, markers, tag keywords, and flagged comments.
+- **`init`** (`/chochin:init`, `plugins/chochin/skills/init/SKILL.md`) — set up `.chochin.yaml` and `docs/chochin/tags.yaml` in one or more git repositories and triage initial `chochin lint` findings.
+- **`maintain`** (`/chochin:maintain`, `plugins/chochin/skills/maintain/SKILL.md`) — record, supersede, resolve, deprecate, and repair ADRs, markers, tag keywords, and flagged comments.
 
 ## Working on Chochin
 

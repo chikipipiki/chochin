@@ -53,7 +53,7 @@ export function agyContext(opts: { bundle?: string; platform?: string } = {}): H
   return {
     harness: "agy",
     cliCmd: `node ${quotePath(bundle, opts.platform)}`,
-    skillName: "chochin-maintain",
+    skillName: "maintain",
     delivery: "deferred",
     nativeRuleDirs: [],
   }

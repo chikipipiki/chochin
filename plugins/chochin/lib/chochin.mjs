@@ -12396,7 +12396,7 @@ function agyContext(opts = {}) {
   return {
     harness: "agy",
     cliCmd: `node ${quotePath(bundle, opts.platform)}`,
-    skillName: "chochin-maintain",
+    skillName: "maintain",
     delivery: "deferred",
     nativeRuleDirs: []
   };
@@ -12515,7 +12515,7 @@ function claudeContext() {
   return {
     harness: "claude",
     cliCmd: "chochin",
-    skillName: "chochin:chochin-maintain",
+    skillName: "chochin:maintain",
     delivery: "inline",
     nativeRuleDirs: [CLAUDE_RULES_DIR]
   };
@@ -12740,7 +12740,7 @@ function lintSummary(root) {
     );
   }
   if (!errors.every(isMarker)) {
-    lines.push("Errors in the records themselves are fixed through the chochin-maintain skill.");
+    lines.push("Errors in the records themselves are fixed through the maintain skill.");
   }
   return lines;
 }

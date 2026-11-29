@@ -56,13 +56,13 @@ describe("init", () => {
     ])
   })
 
-  it("points record errors at the chochin-maintain skill, not at skip:", () => {
+  it("points record errors at the maintain skill, not at skip:", () => {
     const root = gitRepo()
     mkdirSync(join(root, "docs/chochin/adr"), { recursive: true })
     writeFileSync(join(root, "docs/chochin/tags.yaml"), "api:\n  covers: endpoints\n  keywords: [endpoint]\n")
     writeFileSync(join(root, "docs/chochin/adr/a.md"), "---\nstatus: accepted\n---\n\n# A\n")
     const out = init(root)
-    expect(out).toContain("Errors in the records themselves are fixed through the chochin-maintain skill.")
+    expect(out).toContain("Errors in the records themselves are fixed through the maintain skill.")
     expect(out.some((l) => l.startsWith("Markers in fixtures"))).toBe(false)
   })
 

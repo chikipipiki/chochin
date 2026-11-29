@@ -37,7 +37,7 @@ export function claudeContext(): HarnessContext {
   return {
     harness: "claude",
     cliCmd: "chochin",
-    skillName: "chochin:chochin-maintain",
+    skillName: "chochin:maintain",
     delivery: "inline",
     nativeRuleDirs: [CLAUDE_RULES_DIR],
   }
