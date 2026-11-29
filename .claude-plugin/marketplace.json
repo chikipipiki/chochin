@@ -1,0 +1,14 @@
+{
+  "name": "chochin",
+  "description": "chochin: architecture decision records kept in the repo, for people and agents",
+  "owner": {
+    "name": "V"
+  },
+  "plugins": [
+    {
+      "name": "chochin",
+      "source": "./plugin",
+      "description": "Architecture decision records kept in the repo: a CLI, plus hooks and a skill that brief agents on the decisions behind the files they touch"
+    }
+  ]
+}

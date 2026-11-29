@@ -1,0 +1,19 @@
+# chochin: architecture decision records kept in this repo.
+# Every setting is optional. Each is commented out, showing its default, or an example where it has none.
+
+# Where the records and tags.yaml live.
+# records: docs/adr
+
+# The word in the pointers code leaves to a record: `// ADR <slug>: why`.
+marker: CHOCHIN
+
+# Folders or files whose markers and comments chochin ignores, such as generated code.
+skip: [test/]
+
+# The long-comment check at the end of an agent's turn; the block being present turns it on.
+comments:
+  rule: .agents/rules/comments.md   # prose on how to classify a flagged comment
+  max-lines: 2                 # a block longer than this is flagged
+  near: 13                     # also flag blocks within this many lines of a change
+  why-tag: "WHY:"              # a block starting with it is a kept local why
+  exempt: []               # comment starts that never count (API docs, shebangs and tool directives never do)

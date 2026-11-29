@@ -1,0 +1,13 @@
+#!/bin/sh
+# WHY: without Node every hook would fail with a shell error on each tool call, so the session gets one
+# notice at start and the other hooks exit silently instead.
+if ! command -v node >/dev/null 2>&1; then
+  message="chochin needs Node 18+ on PATH: ADR briefings, the pre-edit pause and the Stop lint are off until it is installed."
+  if [ "$1" = hook ]; then
+    [ "$2" = session-start ] && printf '{"systemMessage":"%s"}\n' "$message"
+    exit 0
+  fi
+  echo "$message" >&2
+  exit 1
+fi
+exec node "$(dirname "$0")/../lib/chochin.mjs" "$@"

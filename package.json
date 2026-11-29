@@ -1,0 +1,21 @@
+{
+  "name": "chochin",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "bin": {
+    "chochin": "./src/cli.mjs"
+  },
+  "scripts": {
+    "test": "vitest run",
+    "build": "node scripts/build.mjs"
+  },
+  "dependencies": {
+    "picomatch": "^4.0.7",
+    "yaml": "^2.9.0"
+  },
+  "devDependencies": {
+    "esbuild": "^0.25.12",
+    "vitest": "^4.1.11"
+  }
+}
