@@ -5,9 +5,9 @@ tags: [hooks]
 scope:
   - src/hooks/**
 exemplars:
-  - {path: src/hooks/briefing.mjs, symbol: computeBriefingItems}
-  - {path: src/hooks/state.mjs, symbol: withSession}
-  - {path: src/hooks/rules.mjs, symbol: matchScopedRules}
+  - {path: src/hooks/engine.ts, symbol: HookEngine}
+  - {path: src/hooks/state.ts, symbol: FileSessionStore}
+  - {path: src/hooks/rules.ts, symbol: matchScopedRules}
 supersedes: []
 superseded-by: null
 ---
@@ -20,7 +20,7 @@ Coding agents reliably skip passive instructions to look up docs, while dumping 
 
 ## Decision
 
-One generalized hook core (`computeBriefingItems` → `enqueue` → `flush`) injects path-scoped ADRs, stale markers, and two-pass deduplicated scoped rules (`.claude/rules` and `.agents/rules`) once per agent via locked atomic session state (`withSession`), inline on Claude Code and deferred to `PreInvocation` on `agy`, backed by a one-time `PreEdit` ADR safety net.
+One generalized hook core (`HookEngine` with pluggable `BriefingSource`s → `enqueue` → `flush`) injects path-scoped ADRs, stale markers, and two-pass deduplicated scoped rules (`.claude/rules` and `.agents/rules`) once per agent via locked atomic session state (`FileSessionStore.update`), inline on Claude Code and deferred to `PreInvocation` on `agy`, backed by a one-time `PreEdit` ADR safety net.
 
 ## Why
 
@@ -32,9 +32,9 @@ One generalized hook core (`computeBriefingItems` → `enqueue` → `flush`) inj
 
 ## Consequences
 
-- Slow FS, git, YAML, and glob work must run outside `withSession`; the lock is held only for pure in-memory merge and atomic rename.
-- Adding a new harness requires only a thin stdin/stdout adapter under `src/hooks/adapters/`.
+- Slow FS, git, YAML, and glob work must run outside `ISessionStore.update`; the lock is held only for pure in-memory merge and atomic rename.
+- Adding a new harness requires only a `BaseHarnessAdapter` subclass under `src/hooks/adapters/` registered in `src/hooks/adapters/index.ts`; adding a new briefing feature requires only a `BriefingSource` implementation.
 
 ## Reuse
 
-Use `onSessionStart`, `onPostRead`, `onPreEdit`, `onPreInvocation`, and `onStop` in `src/hooks/lifecycle.mjs`, `withSession` in `src/hooks/state.mjs`, `computeBriefingItems`/`enqueue`/`flush` in `src/hooks/briefing.mjs`, and `matchScopedRules` in `src/hooks/rules.mjs`.
+Use `HookEngine` (`createDefaultHookEngine`) in `src/hooks/engine.ts`, `FileSessionStore` in `src/hooks/state.ts`, `BriefingSource`/`enqueue`/`flush` in `src/hooks/briefing.ts`, `AdrBriefingSource` in `src/hooks/sources/adr.ts`, and `matchScopedRules` in `src/hooks/rules.ts`.

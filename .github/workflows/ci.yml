@@ -19,6 +19,7 @@ jobs:
           node-version: 20
           cache: npm
       - run: npm ci
+      - run: npm run typecheck
       - run: npm test
 
   # The tests need Node 20+ (vitest 4); users run the bundle on Node 18+, so the bundle itself runs on 18.
@@ -37,6 +38,7 @@ jobs:
       - run: node plugins/chochin/lib/chochin.mjs lint
       - run: node plugins/chochin/lib/chochin.mjs search hooks
       - run: echo '{"cwd":"."}' | node plugins/chochin/lib/chochin.mjs hook session-start --harness claude
+      - run: echo '{"cwd":".","tool_name":"Read","tool_input":{"file_path":"src/hooks/engine.ts"}}' | node plugins/chochin/lib/chochin.mjs hook post-read --harness claude
       - run: echo '{"cwd":".","workspacePaths":["."],"conversationId":"ci"}' | node plugins/chochin/lib/chochin.mjs hook session-start --harness agy
 
   bundle:

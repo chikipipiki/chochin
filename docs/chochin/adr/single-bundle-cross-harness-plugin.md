@@ -3,15 +3,15 @@ status: accepted
 date: 2026-11-29
 tags: [distribution]
 scope:
-  - scripts/build.mjs
-  - src/core/runtime.mjs
+  - scripts/build.ts
+  - src/core/runtime.ts
   - plugins/chochin/.antigravity-plugin/**
   - plugins/chochin/.claude-plugin/**
   - plugins/chochin/hooks.json
   - package.json
 exemplars:
-  - {path: scripts/build.mjs}
-  - {path: src/core/runtime.mjs, symbol: bundlePath}
+  - {path: scripts/build.ts}
+  - {path: src/core/runtime.ts, symbol: bundlePath}
 supersedes: []
 superseded-by: null
 ---
@@ -28,7 +28,7 @@ Chochin ships one committed Node 18+ ESM bundle (`plugins/chochin/lib/chochin.mj
 
 ## Why
 
-- One build artifact keeps hook logic, CLI commands, and version numbers identical across harnesses (`scripts/build.mjs` checks version parity across `package.json` and both plugin manifests).
+- One build artifact keeps hook logic, CLI commands, and version numbers identical across harnesses (`scripts/build.ts` checks version parity across `package.json` and both plugin manifests).
 - Invoking `node` directly from provider manifests works identically on Linux, macOS, and Windows without POSIX-only shell scripts.
 - Briefings include each record's repo-relative path so agents under strict sandboxes can read full ADRs directly via file-read tools, while CI and terminals run `npx chochin lint`.
 - Rejected: vendoring `tools/chochin.mjs` into every target repo — forces upgrade churn and pollutes target repositories.
@@ -41,4 +41,4 @@ Chochin ships one committed Node 18+ ESM bundle (`plugins/chochin/lib/chochin.mj
 
 ## Reuse
 
-Build the bundle with `scripts/build.mjs` (entrypoint `src/cli/index.mjs`) and resolve its runtime path with `bundlePath()` in `src/core/runtime.mjs`. Do not add per-harness build outputs or POSIX wrapper scripts.
+Build the bundle with `scripts/build.ts` (`tsx scripts/build.ts`, entrypoint `src/cli/index.ts`) and resolve its runtime path with `bundlePath()` in `src/core/runtime.ts`. Do not add per-harness build outputs or POSIX wrapper scripts.

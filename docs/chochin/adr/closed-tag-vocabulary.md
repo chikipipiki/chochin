@@ -4,11 +4,11 @@ date: 2026-11-29
 tags: [records]
 scope:
   - src/vocab/**
-  - src/records/search.mjs
+  - src/records/search.ts
 exemplars:
-  - {path: src/vocab/stem.mjs, symbol: buildStemSet}
-  - {path: src/vocab/vocabulary.mjs, symbol: suggestTags}
-  - {path: src/records/search.mjs, symbol: search}
+  - {path: src/vocab/stem.ts, symbol: buildStemSet}
+  - {path: src/vocab/vocabulary.ts, symbol: Vocabulary}
+  - {path: src/records/search.ts, symbol: search}
 supersedes: []
 superseded-by: null
 ---
@@ -34,8 +34,8 @@ Every record carries 1–3 tags from `tags.yaml` (each declaring `covers` and `k
 ## Consequences
 
 - `chochin lint` enforces closed vocabulary membership, lowercase non-generic keywords, and warns on unused tags.
-- `saveVocabulary` sorts keywords one per line so parallel keyword additions merge cleanly in git.
+- `Vocabulary` sorts keywords one per line on save so parallel keyword additions merge cleanly in git.
 
 ## Reuse
 
-Use `wordForms`, `tokenizeQuery`, `buildStemSet`, and `matchesTerm` from `src/vocab/stem.mjs`, `loadVocabulary` and `suggestTags` from `src/vocab/vocabulary.mjs`, and `search` from `src/records/search.mjs`.
+Use `wordForms`, `tokenizeQuery`, `buildStemSet`, and `matchesTerm` from `src/vocab/stem.ts`, `Vocabulary` (`Vocabulary.load`, `suggest`) from `src/vocab/vocabulary.ts`, and `search` from `src/records/search.ts`.

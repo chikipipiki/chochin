@@ -1,6 +1,6 @@
 {
   "name": "chochin",
-  "description": "chochin: architecture decision records kept in the repo, for people and agents",
+  "description": "Just-in-time, path-scoped ADR and rule briefings for coding agents (Claude Code, Antigravity, CLI).",
   "owner": {
     "name": "V"
   },
@@ -8,7 +8,7 @@
     {
       "name": "chochin",
       "source": "./plugins/chochin",
-      "description": "Architecture decision records kept in the repo: a CLI, plus hooks and a skill that brief agents on the decisions behind the files they touch"
+      "description": "Just-in-time, path-scoped ADR and rule briefings for coding agents (Claude Code, Antigravity, CLI)."
     }
   ]
 }

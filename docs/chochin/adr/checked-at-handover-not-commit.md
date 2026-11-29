@@ -3,14 +3,15 @@ status: accepted
 date: 2026-11-29
 tags: [quality, hooks]
 scope:
-  - src/records/lint.mjs
+  - src/records/lint.ts
   - src/scan/**
-  - src/hooks/lifecycle.mjs
+  - src/hooks/engine.ts
+  - src/hooks/checks/**
   - .github/workflows/ci.yml
 exemplars:
-  - {path: src/scan/markers.mjs, symbol: scanAllMarkers}
-  - {path: src/scan/comments.mjs, symbol: changedComments}
-  - {path: src/hooks/lifecycle.mjs, symbol: onStop}
+  - {path: src/scan/markers.ts, symbol: scanAllMarkers}
+  - {path: src/scan/comments.ts, symbol: changedComments}
+  - {path: src/hooks/engine.ts, symbol: onStop}
 supersedes: []
 superseded-by: null
 ---
@@ -40,4 +41,4 @@ The `Stop` hook runs `chochin lint` and optional near-change long-comment checks
 
 ## Reuse
 
-Use `onStop` in `src/hooks/lifecycle.mjs`, `lint` in `src/records/lint.mjs`, `scanAllMarkers` in `src/scan/markers.mjs`, and `changedComments` in `src/scan/comments.mjs`.
+Use `HookEngine.onStop` in `src/hooks/engine.ts`, pluggable `StopCheck`s (`LintStopCheck`, `LongCommentStopCheck`) in `src/hooks/checks/`, `lint` in `src/records/lint.ts`, `scanAllMarkers` in `src/scan/markers.ts`, and `changedComments` in `src/scan/comments.ts`.

@@ -3125,15 +3125,15 @@ var require_timestamp = __commonJS({
           throw new Error("!!timestamp expects a date, starting with yyyy-mm-dd");
         const [, year, month, day, hour, minute, second] = match.map(Number);
         const millisec = match[7] ? Number((match[7] + "00").substr(1, 3)) : 0;
-        let date2 = Date.UTC(year, month - 1, day, hour || 0, minute || 0, second || 0, millisec);
+        let date = Date.UTC(year, month - 1, day, hour || 0, minute || 0, second || 0, millisec);
         const tz = match[8];
         if (tz && tz !== "Z") {
           let d = parseSexagesimal(tz, false);
           if (Math.abs(d) < 30)
             d *= 60;
-          date2 -= 6e4 * d;
+          date -= 6e4 * d;
         }
-        return new Date(date2);
+        return new Date(date);
       },
       stringify: ({ value }) => value?.toISOString().replace(/(T00:00:00)?\.000Z$/, "") ?? ""
     };
@@ -9139,38 +9139,23 @@ var require_picomatch2 = __commonJS({
   }
 });
 
-// src/cli/index.mjs
-import { existsSync as existsSync13, realpathSync as realpathSync7 } from "node:fs";
+// src/cli/index.ts
+import { realpathSync as realpathSync7, statSync as statSync6 } from "node:fs";
 import { resolve as resolvePath3 } from "node:path";
 import { fileURLToPath as fileURLToPath2 } from "node:url";
-import { parseArgs } from "node:util";
+import { parseArgs as parseArgs2 } from "node:util";
 
-// src/core/errors.mjs
+// src/core/errors.ts
 var CliError = class extends Error {
-  /** @param {string} message @param {number} code */
-  constructor(message, code) {
+  exitCode;
+  constructor(message, exitCode) {
     super(message);
-    this.code = code;
+    this.name = "CliError";
+    this.exitCode = exitCode;
   }
 };
 
-// src/hooks/adapters/agy.mjs
-import { createHash as createHash4 } from "node:crypto";
-import { readFileSync as readFileSync6 } from "node:fs";
-
-// src/core/runtime.mjs
-import { basename } from "node:path";
-import { fileURLToPath } from "node:url";
-function bundlePath() {
-  const self = fileURLToPath(import.meta.url);
-  return basename(self) === "chochin.mjs" ? self : fileURLToPath(new URL("../../plugins/chochin/lib/chochin.mjs", import.meta.url));
-}
-
-// src/hooks/lifecycle.mjs
-import { existsSync as existsSync9 } from "node:fs";
-import { join as join13 } from "node:path";
-
-// src/cli/usage.mjs
+// src/core/usage.ts
 var USAGE = `Usage: chochin [-C <dir>] <command>
 
   repos                                 the git repos up to two levels below, then the one holding this
@@ -9229,16 +9214,35 @@ function readCommands(cliCmd = "chochin") {
   return entries.filter((e) => e.length > 0 && READ_COMMANDS.includes(e[0].trim().split(/\s+/)[0]) && !e[0].includes("--markdown")).flatMap(([head, ...rest]) => [head.replace(/^  /, `  ${cliCmd} `), ...rest]);
 }
 
-// src/core/config.mjs
+// src/core/runtime.ts
+import { basename } from "node:path";
+import { fileURLToPath } from "node:url";
+function bundlePath() {
+  const self = fileURLToPath(import.meta.url);
+  return basename(self) === "chochin.mjs" ? self : fileURLToPath(new URL("../../plugins/chochin/lib/chochin.mjs", import.meta.url));
+}
+
+// src/hooks/engine.ts
+import { createHash as createHash4 } from "node:crypto";
+import { existsSync as existsSync9 } from "node:fs";
+import { join as join13 } from "node:path";
+
+// src/core/config.ts
 var import_yaml = __toESM(require_dist(), 1);
 import { existsSync as existsSync3, readFileSync, realpathSync as realpathSync3, statSync as statSync2 } from "node:fs";
 import { isAbsolute as isAbsolute2, join as join3, relative as relative2, resolve } from "node:path";
 
-// src/core/git.mjs
+// src/core/git.ts
 import { execFileSync } from "node:child_process";
 import { existsSync, readdirSync, realpathSync, statSync } from "node:fs";
 import { join } from "node:path";
 var rootCache = /* @__PURE__ */ new Map();
+function getErrorField(err, key) {
+  if (typeof err === "object" && err !== null && key in err) {
+    return err[key];
+  }
+  return void 0;
+}
 function git(args, cwd) {
   try {
     return execFileSync("git", args, {
@@ -9248,10 +9252,8 @@ function git(args, cwd) {
       stdio: ["ignore", "pipe", "pipe"]
     });
   } catch (e) {
-    const stderr = (
-      /** @type {{ stderr?: string }} */
-      e.stderr?.trim()
-    );
+    const rawStderr = getErrorField(e, "stderr");
+    const stderr = typeof rawStderr === "string" ? rawStderr.trim() : "";
     throw new CliError(`git ${args.join(" ")} failed${stderr ? `: ${stderr}` : ""}`, 1);
   }
 }
@@ -9330,11 +9332,7 @@ function gitGrep(root, posixPattern) {
       }
     );
   } catch (e) {
-    const status2 = (
-      /** @type {{ status?: number }} */
-      e.status
-    );
-    if (status2 === 1) return [];
+    if (getErrorField(e, "status") === 1) return [];
     return null;
   }
   const hits = [];
@@ -9352,7 +9350,7 @@ function gitGrep(root, posixPattern) {
   return hits;
 }
 
-// src/core/paths.mjs
+// src/core/paths.ts
 import { existsSync as existsSync2, realpathSync as realpathSync2 } from "node:fs";
 import { dirname, isAbsolute, join as join2, relative } from "node:path";
 function toPosix(value) {
@@ -9387,11 +9385,17 @@ function resolveRealPath(abs) {
   }
 }
 
-// src/core/config.mjs
+// src/core/config.ts
 var CONFIG_FILE = ".chochin.yaml";
 var DEFAULT_RECORDS = "docs/chochin/adr";
 var DEFAULT_TAGS = "docs/chochin/tags.yaml";
-var COMMENT_DEFAULTS = { rule: null, maxLines: 2, near: 13, whyTag: "WHY:", exempt: [] };
+var COMMENT_DEFAULTS = {
+  rule: null,
+  maxLines: 2,
+  near: 13,
+  whyTag: "WHY:",
+  exempt: []
+};
 var DEFAULTS = {
   records: DEFAULT_RECORDS,
   tags: DEFAULT_TAGS,
@@ -9411,21 +9415,15 @@ function findRoot(dir) {
 }
 function locate(cwd, path) {
   const abs = resolve(cwd, path);
-  let near = null;
-  try {
-    near = existsSync3(abs) && statSync2(abs).isDirectory() ? abs : existingDir(abs);
-  } catch {
-    near = existingDir(abs);
-  }
-  if (!near || !existsSync3(near)) return null;
-  let dir;
-  try {
-    dir = realpathSync3.native(near);
-  } catch {
-    return null;
-  }
   const real = resolveRealPath(abs);
   if (!real) return null;
+  let dir = null;
+  try {
+    dir = existsSync3(real) && statSync2(real).isDirectory() ? real : existingDir(real);
+  } catch {
+    dir = existingDir(real);
+  }
+  if (!dir || !existsSync3(dir)) return null;
   const root = findRoot(dir);
   if (!root) return null;
   const rel = relative2(root, real);
@@ -9435,30 +9433,29 @@ function locate(cwd, path) {
 function isRepoPath(value) {
   if (typeof value !== "string") return false;
   const normalized = normalizeRepoPath(value);
-  return normalized !== "" && !isAbsolute2(normalized) && !normalized.split("/").includes("..");
+  const segments = normalized.split("/");
+  return normalized !== "" && normalized !== "." && !isAbsolute2(normalized) && !segments.includes("..") && !segments.includes(".");
 }
 var COMMENT_KEYS = ["rule", "max-lines", "near", "why-tag", "exempt"];
-var isInt = (value, min) => Number.isInteger(value) && /** @type {number} */
-value >= min;
-function readComments(root, value, errors) {
-  const comments = { ...COMMENT_DEFAULTS };
-  if (value === null) return comments;
+function isInt(value, min) {
+  return typeof value === "number" && Number.isInteger(value) && value >= min;
+}
+function readComments(value, errors) {
+  const comments = { ...COMMENT_DEFAULTS, exempt: [...COMMENT_DEFAULTS.exempt] };
+  let ruleErrorIndex = null;
+  if (value === null) return { comments, ruleErrorIndex };
   if (typeof value !== "object" || Array.isArray(value)) {
     errors.push("comments must be a map of settings");
-    return comments;
+    return { comments, ruleErrorIndex };
   }
   for (const [key, v] of Object.entries(value)) {
     const e = (m) => errors.push(`comments.${key} ${m}`);
     if (key === "rule") {
-      if (!isRepoPath(v)) e("must be a path inside the repo");
-      else {
-        const rel = normalizeRepoPath(
-          /** @type {string} */
-          v
-        );
-        if (!existsSync3(join3(root, rel))) e(`${rel} doesn't exist`);
-        else comments.rule = rel;
-      }
+      const normalized = isRepoPath(v) ? normalizeRepoPath(v) : "";
+      if (normalized !== "" && !normalized.endsWith("/")) {
+        comments.rule = normalized;
+        ruleErrorIndex = errors.length;
+      } else e("must be a file path inside the repo");
     } else if (key === "max-lines") {
       if (isInt(v, 1)) comments.maxLines = v;
       else e("must be a whole number of at least 1");
@@ -9472,9 +9469,11 @@ function readComments(root, value, errors) {
       if (Array.isArray(v) && v.every((p) => typeof p === "string" && p.trim() !== "")) {
         comments.exempt = v.map((p) => p.trim());
       } else e("must be a list of comment starts");
-    } else errors.push(`unknown setting comments.${key}; expected one of: ${COMMENT_KEYS.join(", ")}`);
+    } else {
+      errors.push(`unknown setting comments.${key}; expected one of: ${COMMENT_KEYS.join(", ")}`);
+    }
   }
-  return comments;
+  return { comments, ruleErrorIndex };
 }
 function readConfig(root) {
   let key = root;
@@ -9484,54 +9483,77 @@ function readConfig(root) {
   }
   const cfgPath = join3(key, CONFIG_FILE);
   const st = statSync2(cfgPath);
-  const hit = cache.get(key);
-  if (hit && hit.mtimeMs === st.mtimeMs && hit.size === st.size) return hit.result;
-  const errors = [];
-  const cfg = { ...DEFAULTS };
-  let recordsOverridden = false;
-  let tagsOverridden = false;
-  const doc = (0, import_yaml.parseDocument)(readFileSync(cfgPath, "utf8"));
-  const raw = doc.errors.length > 0 ? null : doc.toJS();
-  if (doc.errors.length > 0) errors.push(doc.errors[0].message.split("\n")[0]);
-  else if (raw !== null && (typeof raw !== "object" || Array.isArray(raw))) errors.push("must be a map of settings");
-  else {
-    for (const [setting, value] of Object.entries(raw ?? {})) {
-      if (setting === "records") {
-        if (isRepoPath(value)) {
-          cfg.records = normalizeRepoPath(
-            /** @type {string} */
-            value
-          ).replace(/\/+$/, "");
-          recordsOverridden = true;
-        } else errors.push("records must be a path inside the repo");
-      } else if (setting === "tags") {
-        if (isRepoPath(value) && !String(value).trim().endsWith("/")) {
-          cfg.tags = normalizeRepoPath(
-            /** @type {string} */
-            value
-          );
-          tagsOverridden = true;
-        } else errors.push("tags must be a file path inside the repo");
-      } else if (setting === "marker") {
-        if (typeof value === "string" && /^[^\s:]+$/.test(value)) cfg.marker = value;
-        else errors.push("marker must be one word with no colon, like ADR");
-      } else if (setting === "comments") {
-        cfg.comments = readComments(key, value, errors);
-      } else if (setting === "skip") {
-        if (Array.isArray(value) && value.every(isRepoPath)) {
-          cfg.skip = value.map((p) => normalizeRepoPath(p));
-        } else errors.push("skip must be a list of paths inside the repo");
-      } else {
-        errors.push(`unknown setting ${setting}; expected one of: ${Object.keys(DEFAULTS).join(", ")}`);
+  let entry = cache.get(key);
+  if (!entry || entry.mtimeMs !== st.mtimeMs || entry.size !== st.size) {
+    const errors = [];
+    const cfg = { ...DEFAULTS, skip: [] };
+    let recordsOverridden = false;
+    let tagsOverridden = false;
+    let ruleErrorIndex = null;
+    const doc = (0, import_yaml.parseDocument)(readFileSync(cfgPath, "utf8"));
+    const raw = doc.errors.length > 0 ? null : doc.toJS();
+    if (doc.errors.length > 0) errors.push(doc.errors[0].message.split("\n")[0]);
+    else if (raw !== null && (typeof raw !== "object" || Array.isArray(raw))) errors.push("must be a map of settings");
+    else {
+      const entries = raw === null ? [] : Object.entries(raw);
+      for (const [setting, value] of entries) {
+        if (setting === "records") {
+          if (isRepoPath(value)) {
+            cfg.records = normalizeRepoPath(value).replace(/\/+$/, "");
+            recordsOverridden = true;
+          } else errors.push("records must be a path inside the repo");
+        } else if (setting === "tags") {
+          const normalized = isRepoPath(value) ? normalizeRepoPath(value) : "";
+          if (normalized !== "" && !normalized.endsWith("/")) {
+            cfg.tags = normalized;
+            tagsOverridden = true;
+          } else errors.push("tags must be a file path inside the repo");
+        } else if (setting === "marker") {
+          if (typeof value === "string" && /^[^\s:]+$/.test(value)) cfg.marker = value;
+          else errors.push("marker must be one word with no colon, like ADR");
+        } else if (setting === "comments") {
+          const parsed = readComments(value, errors);
+          cfg.comments = parsed.comments;
+          ruleErrorIndex = parsed.ruleErrorIndex;
+        } else if (setting === "skip") {
+          if (Array.isArray(value) && value.every(isRepoPath)) {
+            cfg.skip = value.map((p) => normalizeRepoPath(p));
+          } else errors.push("skip must be a list of paths inside the repo");
+        } else {
+          errors.push(`unknown setting ${setting}; expected one of: ${Object.keys(DEFAULTS).join(", ")}`);
+        }
       }
     }
+    if (recordsOverridden && !tagsOverridden) {
+      cfg.tags = `${cfg.records}/tags.yaml`;
+    }
+    entry = { mtimeMs: st.mtimeMs, size: st.size, config: cfg, errors, ruleErrorIndex };
+    cache.set(key, entry);
   }
-  if (recordsOverridden && !tagsOverridden) {
-    cfg.tags = `${cfg.records}/tags.yaml`;
+  const rule = entry.config.comments?.rule ?? null;
+  if (rule !== null) {
+    let ruleError = null;
+    try {
+      if (!statSync2(join3(key, rule)).isFile()) {
+        ruleError = `comments.rule ${rule} must be a file`;
+      }
+    } catch {
+      ruleError = `comments.rule ${rule} doesn't exist`;
+    }
+    if (ruleError !== null) {
+      const errors = [...entry.errors];
+      const at = entry.ruleErrorIndex ?? errors.length;
+      errors.splice(at, 0, ruleError);
+      return {
+        config: {
+          ...entry.config,
+          comments: entry.config.comments ? { ...entry.config.comments, rule: null } : null
+        },
+        errors
+      };
+    }
   }
-  const result = { config: cfg, errors };
-  cache.set(key, { mtimeMs: st.mtimeMs, size: st.size, result });
-  return result;
+  return { config: entry.config, errors: [...entry.errors] };
 }
 function config(root) {
   const { config: cfg, errors } = readConfig(root);
@@ -9543,22 +9565,68 @@ var tagsFile = (root) => config(root).tags;
 function commentSettings(root) {
   return config(root).comments ?? COMMENT_DEFAULTS;
 }
-function isSkipped(root, file) {
+function isSkippedPath(skip, file) {
   const rel = normalizeRepoPath(file);
   if (rel === CONFIG_FILE) return true;
-  return config(root).skip.some((entry) => {
+  return skip.some((entry) => {
     const clean = entry.endsWith("/") ? entry.slice(0, -1) : entry;
     return rel === clean || rel.startsWith(`${clean}/`);
   });
 }
 
-// src/records/lint.mjs
-var import_picomatch = __toESM(require_picomatch2(), 1);
-import { join as join7 } from "node:path";
+// src/hooks/briefing.ts
+function enqueue(state, items, silentShownKeys = []) {
+  const shown = new Set(state.shown);
+  for (const key of silentShownKeys) shown.add(key);
+  state.shown = [...shown];
+  const queuedKeys = /* @__PURE__ */ new Set();
+  for (const existing of state.pending) {
+    for (const key of existing.keys) queuedKeys.add(key);
+  }
+  for (const item of items) {
+    if (item.keys.some((k) => shown.has(k) || queuedKeys.has(k))) continue;
+    state.pending.push(item);
+    for (const k of item.keys) queuedKeys.add(k);
+  }
+}
+function claimUnseen(state, items) {
+  if (items.length === 0) return [];
+  const shown = new Set(state.shown);
+  const surviving = [];
+  for (const item of items) {
+    if (item.keys.some((k) => shown.has(k))) continue;
+    for (const k of item.keys) shown.add(k);
+    surviving.push(item);
+  }
+  if (surviving.length > 0) state.shown = [...shown];
+  return surviving;
+}
+function renderBriefing(items, sources, ctx, opts) {
+  if (items.length === 0) return null;
+  const sections = [];
+  for (const source of sources) {
+    const mine = items.filter((i) => i.sourceId === source.id);
+    if (mine.length === 0) continue;
+    const rendered = source.render(mine, ctx, opts);
+    if (rendered) sections.push(rendered);
+  }
+  return sections.length > 0 ? sections.join("\n") : null;
+}
+function flush(state, sources, ctx) {
+  if (state.pending.length === 0) return null;
+  const surviving = claimUnseen(state, state.pending);
+  state.pending = [];
+  return surviving.length > 0 ? renderBriefing(surviving, sources, ctx) : null;
+}
 
-// src/core/fs.mjs
+// src/scan/comments.ts
+import { createHash } from "node:crypto";
+import { basename as basename2, join as join4 } from "node:path";
+
+// src/core/fs.ts
 var import_yaml2 = __toESM(require_dist(), 1);
 import { readFileSync as readFileSync2, statSync as statSync3 } from "node:fs";
+var YAML_STYLE = { flowCollectionPadding: false, lineWidth: 0 };
 function readTextFile(absPath) {
   try {
     if (!statSync3(absPath).isFile()) return null;
@@ -9576,526 +9644,11 @@ function parseFrontmatter(text) {
   const body = match ? normalized.slice(match[0].length) : normalized;
   const doc = frontmatterRaw === null ? null : (0, import_yaml2.parseDocument)(frontmatterRaw);
   const parsed = doc && doc.errors.length === 0 ? doc.toJS() : null;
-  const data = parsed && typeof parsed === "object" && !Array.isArray(parsed) ? parsed : {};
+  const data = parsed !== null && typeof parsed === "object" && !Array.isArray(parsed) ? parsed : {};
   return { frontmatterRaw, body, doc, data };
 }
 
-// src/scan/markers.mjs
-import { join as join4 } from "node:path";
-var escapeRe = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-function markerPattern(marker) {
-  return new RegExp(`(?<!\\w)${escapeRe(marker)} ([a-z0-9]+(?:-[a-z0-9]+)*):`, "g");
-}
-function markerPosixPattern(marker) {
-  return `${escapeRe(marker)} [a-z0-9]+(-[a-z0-9]+)*:`;
-}
-function isScanned(root, file) {
-  return !file.startsWith(`${recordDir(root)}/`) && file !== tagsFile(root) && !isSkipped(root, file);
-}
-function extractLineMarkers(file, lineNum, line, pattern) {
-  const found = [];
-  pattern.lastIndex = 0;
-  for (const m of line.matchAll(pattern)) {
-    const text = line.slice(m.index).replace(/\s*(\*\/|-->)\s*$/, "").trim();
-    found.push({ file, line: lineNum, slug: m[1], text });
-  }
-  return found;
-}
-function scanFile(root, file, compiled) {
-  const text = readTextFile(join4(root, file));
-  if (text === null) return [];
-  const pattern = compiled ?? markerPattern(config(root).marker);
-  const found = [];
-  const lines = text.split(/\r?\n/);
-  for (let i = 0; i < lines.length; i++) {
-    found.push(...extractLineMarkers(file, i + 1, lines[i], pattern));
-  }
-  return found;
-}
-function scanMarkers(root, files) {
-  const scanned = files.filter((f) => isScanned(root, f));
-  if (scanned.length === 0) return [];
-  const pattern = markerPattern(config(root).marker);
-  return scanned.flatMap((f) => scanFile(root, f, pattern));
-}
-function scanAllMarkers(root) {
-  const marker = config(root).marker;
-  const pattern = markerPattern(marker);
-  const grepHits = gitGrep(root, markerPosixPattern(marker));
-  if (grepHits === null) return scanMarkers(root, listFiles(root));
-  const found = [];
-  for (const hit of grepHits) {
-    if (!isScanned(root, hit.file)) continue;
-    found.push(...extractLineMarkers(hit.file, hit.line, hit.content, pattern));
-  }
-  for (const file of untrackedFiles(root)) {
-    if (!isScanned(root, file)) continue;
-    found.push(...scanFile(root, file, pattern));
-  }
-  return found;
-}
-
-// src/vocab/stem.mjs
-var SLUG_RE = /^[a-z0-9]+(-[a-z0-9]+)*$/;
-var GENERIC_WORDS = new Set(
-  "a an and are as at be by can could do does for from get has have how i if in into is it its my need of on or our should so that the their they this to via want we what when where which why with without you change changes code fix handle make new support thing things use using way work".split(" ")
-);
-function wordForms(word) {
-  const w = word.toLowerCase();
-  const forms = [w];
-  if (w.length > 3 && w.endsWith("ies")) forms.push(`${w.slice(0, -3)}y`);
-  if (w.length > 3 && w.endsWith("es")) forms.push(w.slice(0, -2));
-  if (w.length > 3 && w.endsWith("s") && !w.endsWith("ss")) forms.push(w.slice(0, -1));
-  if (w.length > 4 && w.endsWith("ied")) forms.push(`${w.slice(0, -3)}y`);
-  for (const suffix of ["ed", "ing"]) {
-    if (w.length <= suffix.length + 2 || !w.endsWith(suffix)) continue;
-    const stem = w.slice(0, -suffix.length);
-    forms.push(stem, `${stem}e`);
-    if (/([b-df-hj-np-tv-z])\1$/.test(stem)) forms.push(stem.slice(0, -1));
-  }
-  return forms;
-}
-function tokenizeQuery(text) {
-  return text.toLowerCase().split(/\s+/).map((w) => w.replace(/^[^a-z0-9]+|[^a-z0-9]+$/g, "")).filter(Boolean);
-}
-function buildStemSet(text) {
-  const stems = /* @__PURE__ */ new Set();
-  const rawWords = text.split(/[^A-Za-z0-9]+/).filter(Boolean);
-  for (const raw of rawWords) {
-    for (const f of wordForms(raw.toLowerCase())) stems.add(f);
-    const split = raw.replace(/([a-z0-9])([A-Z])/g, "$1 $2").replace(/([A-Z]+)([A-Z][a-z])/g, "$1 $2");
-    if (split !== raw) {
-      for (const part of split.split(" ")) {
-        if (part) for (const f of wordForms(part.toLowerCase())) stems.add(f);
-      }
-    }
-  }
-  return stems;
-}
-function escapeRe2(s) {
-  return s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-}
-function matchesTerm(lowerText, stems, term) {
-  const clean = term.toLowerCase();
-  if (!clean) return false;
-  if (!clean.includes("-")) {
-    return wordForms(clean).some((f) => stems.has(f));
-  }
-  const parts = clean.split("-").filter(Boolean);
-  if (parts.length === 0) return false;
-  const head = parts.slice(0, -1).map(escapeRe2);
-  const lastForms = [...new Set(wordForms(parts[parts.length - 1]))].map(escapeRe2);
-  const tail = lastForms.length === 1 ? lastForms[0] : `(?:${lastForms.join("|")})`;
-  const pattern = [...head, `${tail}(?:s|es|ed|ing)?`].join("[-\\s]+");
-  return new RegExp(`(?<![a-z0-9])${pattern}(?![a-z0-9])`).test(lowerText);
-}
-
-// src/vocab/vocabulary.mjs
-var import_yaml4 = __toESM(require_dist(), 1);
-import { existsSync as existsSync5, readFileSync as readFileSync4 } from "node:fs";
-import { join as join6 } from "node:path";
-
-// src/records/model.mjs
-var import_yaml3 = __toESM(require_dist(), 1);
-import { existsSync as existsSync4, readdirSync as readdirSync2, readFileSync as readFileSync3, writeFileSync } from "node:fs";
-import { join as join5 } from "node:path";
-var STATUSES = ["accepted", "undecided", "superseded", "deprecated"];
-var FRONTMATTER_KEYS = ["status", "date", "tags", "scope", "exemplars", "supersedes", "superseded-by"];
-var YAML_STYLE = { flowCollectionPadding: false, lineWidth: 0 };
-function parseRecord(slug, file, text) {
-  const { frontmatterRaw, body: rest, doc, data: fm } = parseFrontmatter(text);
-  const titles = [];
-  const sections = [];
-  let preamble = "";
-  let fence = null;
-  for (const line of rest.split("\n")) {
-    const fenceMatch = /^\s*(`{3,}|~{3,})(.*)$/.exec(line);
-    if (fenceMatch) {
-      const marker = fenceMatch[1];
-      const info = fenceMatch[2].trim();
-      if (!fence) {
-        fence = { char: marker[0], len: marker.length };
-      } else if (marker[0] === fence.char && marker.length >= fence.len && info === "") {
-        fence = null;
-      }
-    }
-    const heading = fence ? null : /^(#{1,2}) (.*)$/.exec(line);
-    if (heading?.[1] === "##") {
-      sections.push({ name: heading[2].trim(), body: "" });
-      continue;
-    }
-    if (heading?.[1] === "#") titles.push(heading[2].trim());
-    const current = sections[sections.length - 1];
-    if (current) current.body += line + "\n";
-    else preamble += line + "\n";
-  }
-  return { slug, file, frontmatterRaw, rest, doc, fm, titles, preamble, sections };
-}
-function recordFiles(root) {
-  const dir = join5(root, recordDir(root));
-  if (!existsSync4(dir)) return [];
-  return readdirSync2(dir).filter((name) => name.endsWith(".md") && name !== "README.md").sort();
-}
-function loadRecords(root) {
-  const dir = recordDir(root);
-  return recordFiles(root).map((name) => {
-    const file = `${dir}/${name}`;
-    return parseRecord(name.slice(0, -3), file, readFileSync3(join5(root, file), "utf8"));
-  });
-}
-function findRecord(root, slug) {
-  return loadRecords(root).find((r) => r.slug === slug);
-}
-function frontmatterText(doc) {
-  if ((0, import_yaml3.isMap)(doc.contents)) {
-    const rank = (pair) => {
-      const i = FRONTMATTER_KEYS.indexOf(String((0, import_yaml3.isScalar)(pair.key) ? pair.key.value : pair.key));
-      return i === -1 ? FRONTMATTER_KEYS.length : i;
-    };
-    doc.contents.items.sort((a, b) => rank(a) - rank(b));
-  }
-  return doc.toString(YAML_STYLE);
-}
-function writeFrontmatter(root, record) {
-  if (!record.doc) throw new Error(`${record.file} has no frontmatter`);
-  writeFileSync(join5(root, record.file), `---
-${frontmatterText(record.doc)}---
-${record.rest}`);
-}
-function writeRecord(root, record) {
-  if (!record.doc) throw new Error(`${record.file} has no frontmatter`);
-  const body = record.preamble + record.sections.map((s) => `## ${s.name}
-${s.body}`).join("");
-  const text = `---
-${frontmatterText(record.doc)}---
-${body}`;
-  writeFileSync(join5(root, record.file), text.trimEnd() + "\n");
-}
-function section(record, name) {
-  return record.sections.find((s) => s.name === name);
-}
-function sectionContent(body) {
-  return body.replace(/<!--[\s\S]*?-->/g, "").trim();
-}
-function title(record) {
-  return record.titles[0] ?? record.slug;
-}
-function status(record) {
-  return typeof record.fm.status === "string" ? record.fm.status : "unknown";
-}
-function summary(record) {
-  const s = section(record, status(record) === "undecided" ? "Context" : "Decision");
-  if (!s) return "";
-  const paragraph = sectionContent(s.body).split(/\n\s*\n/)[0] ?? "";
-  const flat = paragraph.replace(/\s+/g, " ").trim();
-  const sentence = /^(.+?[.!?])(\s|$)/.exec(flat);
-  return sentence ? sentence[1] : flat;
-}
-function date(record) {
-  return typeof record.fm.date === "string" ? record.fm.date : "";
-}
-
-// src/vocab/vocabulary.mjs
-var TAG_KEYS = ["covers", "keywords"];
-function loadVocabulary(root) {
-  const file = tagsFile(root);
-  const path = join6(root, file);
-  if (!existsSync5(path)) return { file, doc: null, tags: /* @__PURE__ */ new Map(), errors: [`${file} is missing`] };
-  const doc = (0, import_yaml4.parseDocument)(readFileSync4(path, "utf8"));
-  if (doc.errors.length > 0) {
-    return { file, doc, tags: /* @__PURE__ */ new Map(), errors: doc.errors.map((e) => `${file}: ${e.message.split("\n")[0]}`) };
-  }
-  const raw = doc.toJS();
-  const tags = /* @__PURE__ */ new Map();
-  const errors = [];
-  if (raw === null || raw === void 0) return { file, doc, tags, errors };
-  if (typeof raw !== "object" || Array.isArray(raw)) {
-    return { file, doc, tags, errors: [`${file} must map each tag to { covers, keywords }`] };
-  }
-  for (const [name, def] of Object.entries(raw)) {
-    const e = (m) => errors.push(`tag ${name}: ${m}`);
-    if (!SLUG_RE.test(name)) e("name must be lowercase words joined by -");
-    if (!def || typeof def !== "object" || Array.isArray(def)) {
-      e("must be a map with covers and keywords");
-      continue;
-    }
-    for (const key of Object.keys(def)) if (!TAG_KEYS.includes(key)) e(`unknown key "${key}"`);
-    const covers = typeof def.covers === "string" ? def.covers.trim() : "";
-    if (!covers) e("covers must say what the tag covers");
-    const keywords = Array.isArray(def.keywords) ? def.keywords : [];
-    if (keywords.length === 0 || !keywords.every((k) => typeof k === "string" && k.trim() !== "")) {
-      e("keywords must be a non-empty list of words");
-    }
-    const words = keywords.filter((k) => typeof k === "string");
-    const notLower = words.filter((k) => k !== k.toLowerCase());
-    if (notLower.length > 0) e(`keywords must be lowercase: ${notLower.join(", ")}`);
-    const dupes = words.filter((k, i) => words.indexOf(k) !== i);
-    if (dupes.length > 0) e(`duplicate keywords: ${[...new Set(dupes)].join(", ")}`);
-    const generic = words.filter((k) => GENERIC_WORDS.has(k));
-    if (generic.length > 0) e(`too generic to be keywords: ${generic.join(", ")}`);
-    tags.set(name, { name, covers, keywords: words });
-  }
-  return { file, doc, tags, errors };
-}
-function tagsForWord(vocab, word) {
-  const forms = wordForms(word);
-  return [...vocab.tags.values()].filter((t) => forms.some((f) => t.name === f || t.keywords.some((k) => k === f || wordForms(k).includes(f)))).map((t) => t.name);
-}
-function nonKeywords(vocab, text) {
-  const words = tokenizeQuery(text).filter((w) => !GENERIC_WORDS.has(w) && tagsForWord(vocab, w).length === 0);
-  return [...new Set(words)];
-}
-function unknownTagMessage(vocab, tag) {
-  const candidates = tagsForWord(vocab, tag);
-  const hint = candidates.length > 0 ? `; it is a keyword of: ${candidates.join(", ")}` : "; run chochin tags";
-  return `unknown tag "${tag}"${hint}`;
-}
-function assertKnownTags(vocab, tags) {
-  const unknown = tags.filter((t) => !vocab.tags.has(t));
-  if (unknown.length > 0) throw new CliError(unknown.map((t) => unknownTagMessage(vocab, t)).join("\n"), 1);
-}
-function recordTags(r) {
-  return Array.isArray(r.fm.tags) ? r.fm.tags.filter((t) => typeof t === "string") : [];
-}
-function tagUsage(records) {
-  const usage = /* @__PURE__ */ new Map();
-  for (const r of records) for (const t of recordTags(r)) usage.set(t, (usage.get(t) ?? 0) + 1);
-  return usage;
-}
-function suggestTags(vocab, record, records, limit = 5) {
-  const raw = [title(record), ...record.sections.map((s) => sectionContent(s.body))].join("\n");
-  const lower = raw.toLowerCase();
-  const stems = buildStemSet(raw);
-  const usage = tagUsage(records);
-  return [...vocab.tags.values()].map((t) => {
-    const nameCoveredByKeyword = t.keywords.some((k) => {
-      const kf = wordForms(k);
-      return wordForms(t.name).some((nf) => kf.includes(nf));
-    });
-    const candidates = nameCoveredByKeyword ? t.keywords : [t.name, ...t.keywords];
-    return {
-      tag: t.name,
-      matched: candidates.filter((w, i, all) => all.indexOf(w) === i && matchesTerm(lower, stems, w))
-    };
-  }).filter((s) => s.matched.length > 0).sort((a, b) => b.matched.length - a.matched.length || (usage.get(a.tag) ?? 0) - (usage.get(b.tag) ?? 0)).slice(0, limit);
-}
-function formatSuggestions(vocab, suggestions) {
-  if (suggestions.length === 0) return ["No tag matches; add one with chochin tags add."];
-  return suggestions.flatMap((s) => [
-    `${s.tag}  ${s.matched.length}  ${s.matched.join(", ")}`,
-    `    covers: ${vocab.tags.get(s.tag)?.covers ?? ""}`
-  ]);
-}
-function parseWords(list2) {
-  return [...new Set((list2 ?? "").split(",").map((k) => k.trim().toLowerCase()).filter(Boolean))];
-}
-
-// src/records/lint.mjs
-var EXEMPLAR_KEYS = ["path", "symbol"];
-var MAX_EXEMPLARS = 3;
-var MAX_TAGS = 3;
-var ACCEPTED_SECTIONS = ["Context", "Decision", "Why", "Consequences", "Reuse"];
-var UNDECIDED_SECTIONS = ["Context", "Options", "Current state"];
-function requiredSectionSets(r) {
-  const s = status(r);
-  if (s === "undecided") return [UNDECIDED_SECTIONS];
-  if (s === "deprecated") return [ACCEPTED_SECTIONS, UNDECIDED_SECTIONS];
-  return [ACCEPTED_SECTIONS];
-}
-var isStringList = (v) => Array.isArray(v) && v.every((x) => typeof x === "string");
-function isIsoDate(v) {
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(v)) return false;
-  const d = /* @__PURE__ */ new Date(`${v}T00:00:00Z`);
-  return !Number.isNaN(d.getTime()) && d.toISOString().startsWith(v);
-}
-var escapeRe3 = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-function hasWholeWord(text, symbol) {
-  return new RegExp(`(?<![A-Za-z0-9_])${escapeRe3(symbol)}(?![A-Za-z0-9_])`).test(text);
-}
-function lintFrontmatter(r, error) {
-  if (r.frontmatterRaw === null || !r.doc) {
-    error("missing frontmatter (--- \u2026 --- at the top of the file)");
-    return false;
-  }
-  if (r.doc.errors.length > 0) {
-    for (const e of r.doc.errors) error(`frontmatter: ${e.message.split("\n")[0]}`);
-    return false;
-  }
-  const fm = r.doc.toJS();
-  if (!fm || typeof fm !== "object" || Array.isArray(fm)) {
-    error("frontmatter must be a YAML mapping");
-    return false;
-  }
-  for (const key of Object.keys(fm)) {
-    if (!FRONTMATTER_KEYS.includes(key)) error(`unknown frontmatter key "${key}"`);
-  }
-  if (!STATUSES.includes(fm.status)) error(`status must be one of: ${STATUSES.join(", ")}`);
-  if (typeof fm.date !== "string" || !isIsoDate(fm.date)) error("date must be an ISO date (YYYY-MM-DD)");
-  if (!isStringList(fm.tags)) error("tags must be a list");
-  for (const key of ["scope", "supersedes"]) {
-    if (key in fm && !isStringList(fm[key])) error(`${key} must be a list of strings`);
-  }
-  if ("exemplars" in fm && !Array.isArray(fm.exemplars)) error("exemplars must be a list");
-  if ("superseded-by" in fm && fm["superseded-by"] !== null && typeof fm["superseded-by"] !== "string") {
-    error("superseded-by must be a slug or null");
-  }
-  return true;
-}
-function lintSections(r, error) {
-  if (r.titles.length !== 1) error(`expected exactly one "# Title" line, found ${r.titles.length}`);
-  const names = r.sections.map((s) => s.name);
-  const sets = requiredSectionSets(r);
-  const fits = sets.find((req2) => req2.every((n, i) => names[i] === n));
-  if (fits) {
-    for (const n of fits) {
-      const s = section(r, n);
-      if (s && sectionContent(s.body) === "") error(`## ${n} is empty`);
-    }
-    return;
-  }
-  const req = sets.find((set) => set.every((n) => names.includes(n))) ?? sets[0];
-  const missing = req.filter((n) => !names.includes(n));
-  if (missing.length > 0) error(`missing section(s): ${missing.map((n) => `## ${n}`).join(", ")}`);
-  else error(`sections out of order; the first ones must be: ${req.join(", ")}`);
-}
-function lintLinks(r, bySlug, error) {
-  const s = status(r);
-  const next = r.fm["superseded-by"] ?? null;
-  const prev = isStringList(r.fm.supersedes) ? r.fm.supersedes : [];
-  if (s === "undecided" && (next !== null || prev.length > 0)) {
-    error("an undecided record neither supersedes nor is superseded");
-    return;
-  }
-  if (s === "superseded" && next === null) error("status superseded needs superseded-by");
-  if (s !== "superseded" && next !== null) error(`superseded-by is set but status is ${s}`);
-  if (typeof next === "string") {
-    const target = bySlug.get(next);
-    if (!target) error(`superseded-by names no record: ${next}`);
-    else if (!(isStringList(target.fm.supersedes) && target.fm.supersedes.includes(r.slug))) {
-      error(`superseded-by ${next}, but ${next} doesn't list ${r.slug} in supersedes`);
-    }
-  }
-  for (const old of prev) {
-    const target = bySlug.get(old);
-    if (!target) error(`supersedes names no record: ${old}`);
-    else if (target.fm["superseded-by"] !== r.slug) {
-      error(`supersedes ${old}, but ${old} isn't superseded-by ${r.slug}`);
-    }
-  }
-}
-function scopeErrors(files, globs) {
-  return globs.filter((glob) => {
-    const isMatch = (0, import_picomatch.default)(glob, { dot: true });
-    return !files.some((f) => isMatch(f));
-  }).map((glob) => `scope glob matches no file: ${glob}`);
-}
-function exemplarErrors(root, files, exemplars) {
-  const errors = [];
-  if (exemplars.length > MAX_EXEMPLARS) errors.push(`at most ${MAX_EXEMPLARS} exemplars, found ${exemplars.length}`);
-  const fileSet = new Set(files);
-  exemplars.forEach((item, i) => {
-    const ex = (
-      /** @type {Record<string, unknown>} */
-      item
-    );
-    if (!ex || typeof ex !== "object" || typeof ex.path !== "string") {
-      errors.push(`exemplars[${i}] needs a path`);
-      return;
-    }
-    for (const key of Object.keys(ex)) {
-      if (!EXEMPLAR_KEYS.includes(key)) errors.push(`exemplars[${i}]: unknown key "${key}"`);
-    }
-    if (!fileSet.has(ex.path)) {
-      errors.push(`exemplar path doesn't exist: ${ex.path}`);
-      return;
-    }
-    if (ex.symbol === void 0) return;
-    if (typeof ex.symbol !== "string" || ex.symbol === "") {
-      errors.push(`exemplars[${i}].symbol must be a non-empty string`);
-      return;
-    }
-    const text = readTextFile(join7(root, ex.path));
-    if (text === null || !hasWholeWord(text, ex.symbol)) {
-      errors.push(`exemplar symbol ${ex.symbol} not found in ${ex.path}`);
-    }
-  });
-  return errors;
-}
-function lintPointers(root, r, files, error) {
-  if (status(r) === "superseded" || status(r) === "deprecated") return;
-  const scope = isStringList(r.fm.scope) ? r.fm.scope : [];
-  if (status(r) !== "undecided" && scope.length === 0) error("scope must list at least one glob");
-  scopeErrors(files, scope).forEach(error);
-  exemplarErrors(root, files, Array.isArray(r.fm.exemplars) ? r.fm.exemplars : []).forEach(error);
-}
-function lintAgainstBase(root, ref, bySlug, error, warn) {
-  const base = mergeBase(root, ref);
-  const dir = recordDir(root);
-  const baseFiles = filesAt(root, base, dir).filter((f) => f.endsWith(".md") && f !== `${dir}/README.md`);
-  for (const file of baseFiles) {
-    const slug = file.slice(dir.length + 1, -3);
-    const current = bySlug.get(slug);
-    if (!current) {
-      error(file, `record was deleted or renamed since ${ref}; slugs are permanent, supersede or deprecate instead`);
-      continue;
-    }
-    const old = parseRecord(slug, file, showAt(root, base, file));
-    if (status(old) !== "accepted") continue;
-    const before = sectionContent(section(old, "Decision")?.body ?? "");
-    const after = sectionContent(section(current, "Decision")?.body ?? "");
-    if (before !== after) {
-      warn(file, `## Decision changed on a record accepted at ${ref}; supersede it unless this is a wording fix`);
-    }
-  }
-}
-function lint(root, opts = {}) {
-  const errors = [];
-  const warnings = [];
-  const error = (where, message) => errors.push({ where, message });
-  const warn = (where, message) => warnings.push({ where, message });
-  const cfg = readConfig(root);
-  if (cfg.errors.length > 0) {
-    for (const message of cfg.errors) error(CONFIG_FILE, message);
-    return { errors, warnings, records: 0 };
-  }
-  const vocab = loadVocabulary(root);
-  for (const message of vocab.errors) error(vocab.file, message);
-  const records = loadRecords(root);
-  const bySlug = new Map(records.map((r) => [r.slug, r]));
-  const files = listFiles(root);
-  for (const r of records) {
-    const e = (m) => error(r.file, m);
-    if (!SLUG_RE.test(r.slug)) e(`filename "${r.slug}" is not a valid slug (lowercase words joined by -)`);
-    const usable = lintFrontmatter(r, e);
-    if (usable) {
-      const own = recordTags(r);
-      if (own.length < 1 || own.length > MAX_TAGS) e(`needs 1\u2013${MAX_TAGS} tags, has ${own.length}`);
-      for (const t of own) if (!vocab.tags.has(t)) e(unknownTagMessage(vocab, t));
-      lintLinks(r, bySlug, e);
-      lintPointers(root, r, files, e);
-    }
-    lintSections(r, e);
-  }
-  for (const m of scanAllMarkers(root)) {
-    const where = `${m.file}:${m.line}`;
-    const record = bySlug.get(m.slug);
-    if (!record) error(where, `marker names no record: ${m.slug}`);
-    else if (status(record) === "superseded" || status(record) === "deprecated") {
-      const next = record.fm["superseded-by"];
-      warn(where, `marker names ${status(record)} record ${m.slug}${next ? `; migrate to ${next}` : ""}`);
-    }
-  }
-  const usage = tagUsage(records);
-  for (const name of vocab.tags.keys()) {
-    if (!usage.has(name)) warn(vocab.file, `tag ${name} is used by no record`);
-  }
-  if (opts.base) lintAgainstBase(root, opts.base, bySlug, error, warn);
-  return { errors, warnings, records: records.length };
-}
-
-// src/scan/comments.mjs
-import { createHash } from "node:crypto";
-import { basename as basename2, join as join8 } from "node:path";
+// src/scan/comments.ts
 var SLASH = /* @__PURE__ */ new Set([
   ".cs",
   ".ts",
@@ -10158,47 +9711,67 @@ function scanComments(file, content, syntax, minLines, exempt = []) {
   if (run2 >= 0) add(run2, lines.length - 1);
   return blocks;
 }
-function commentsIn(root, file, minLines) {
-  const settings = commentSettings(root);
-  const syntax = isSkipped(root, file) ? null : syntaxOf(file);
+function commentsIn(root, file, settings, skip, minLines) {
+  const syntax = isSkippedPath(skip, file) ? null : syntaxOf(file);
   if (!syntax) return [];
-  const text = readTextFile(join8(root, file));
+  const text = readTextFile(join4(root, file));
   if (text === null) return [];
   return scanComments(file, text, syntax, minLines ?? settings.maxLines + 1, settings.exempt);
 }
 function longComments(root, files, minLines) {
-  return files.flatMap((f) => commentsIn(root, f, minLines));
+  if (files.length === 0) return [];
+  const cfg = config(root);
+  const settings = cfg.comments ?? COMMENT_DEFAULTS;
+  return files.flatMap((f) => commentsIn(root, f, settings, cfg.skip, minLines));
 }
 function changedLines(root, ref) {
   const changed = /* @__PURE__ */ new Map();
   let base;
   if (ref === "HEAD") {
-    base = resolveHead(root);
-    if (base === null) {
+    const head = resolveHead(root);
+    if (head === null) {
       for (const f of listFiles(root)) changed.set(f, "all");
       return changed;
     }
+    base = head;
   } else {
     base = mergeBase(root, ref);
   }
   let file = "";
+  let inHeader = false;
   const diff = git(
-    ["-c", "core.quotepath=false", "diff", "-M", "-U0", "--no-color", "--no-ext-diff", "--src-prefix=a/", "--dst-prefix=b/", base],
+    [
+      "-c",
+      "core.quotepath=false",
+      "diff",
+      "-M",
+      "-U0",
+      "--no-color",
+      "--no-ext-diff",
+      "--src-prefix=a/",
+      "--dst-prefix=b/",
+      base
+    ],
     root
   );
   for (const line of diff.split("\n")) {
-    if (line.startsWith("+++ ")) {
+    if (line.startsWith("diff --git ")) {
+      inHeader = true;
+      file = "";
+      continue;
+    }
+    if (inHeader && line.startsWith("+++ ")) {
       file = line === "+++ /dev/null" ? "" : line.slice(6);
       continue;
     }
+    if (!line.startsWith("@@ ")) continue;
+    inHeader = false;
     const hunk = /^@@ -\S+ \+(\d+)(?:,(\d+))? @@/.exec(line);
     if (!hunk || !file) continue;
     const start = Number(hunk[1]);
     const count = hunk[2] === void 0 ? 1 : Number(hunk[2]);
-    const set = (
-      /** @type {Set<number>} */
-      changed.get(file) ?? /* @__PURE__ */ new Set()
-    );
+    const existing = changed.get(file);
+    const set = existing instanceof Set ? existing : /* @__PURE__ */ new Set();
     for (let n = start; n < start + count; n++) set.add(n);
     changed.set(file, set);
   }
@@ -10207,8 +9780,11 @@ function changedLines(root, ref) {
   }
   return changed;
 }
+var isWhy = (b, tag) => b.first.replace(/^(\/\/|\/\*|#)\s*/, "").startsWith(tag);
 function changedComments(root, ref, near = 0) {
-  const { whyTag } = commentSettings(root);
+  const cfg = config(root);
+  const settings = cfg.comments ?? COMMENT_DEFAULTS;
+  const { whyTag } = settings;
   const blocks = [];
   for (const [file, lines] of changedLines(root, ref)) {
     const touched = (from, to) => {
@@ -10216,14 +9792,13 @@ function changedComments(root, ref, near = 0) {
       for (let n = from; n <= to; n++) if (lines.has(n)) return true;
       return false;
     };
-    for (const block of commentsIn(root, file)) {
+    for (const block of commentsIn(root, file, settings, cfg.skip)) {
       if (touched(block.line, block.end)) blocks.push(block);
       else if (near > 0 && !isWhy(block, whyTag) && touched(block.line - near, block.end + near)) blocks.push(block);
     }
   }
   return blocks;
 }
-var isWhy = (b, tag) => b.first.replace(/^(\/\/|\/\*|#)\s*/, "").startsWith(tag);
 function whyComments(blocks, text, tag) {
   const words = text.toLowerCase().split(/\s+/).filter(Boolean);
   return blocks.filter((b) => {
@@ -10239,211 +9814,11 @@ function formatBlock(b) {
   return `${b.file}:${b.line}  ${b.first}`;
 }
 
-// src/records/format.mjs
-function formatLine(r) {
-  const s = summary(r);
-  return `${r.slug}  [${status(r)}]  ${title(r)}${s ? ` \u2014 ${s}` : ""}`;
-}
-function formatStaleTarget(record) {
-  const next = record.fm["superseded-by"];
-  return status(record) === "superseded" && next ? `superseded by ${next}` : status(record);
-}
-function formatMarkdown(changed, { applicable, stale }, linkBase) {
-  const name = (r) => linkBase ? `[${title(r)}](${linkBase}${r.file})` : `\`${r.slug}\` ${title(r)}`;
-  const inChanged = new Set(changed.map((c) => c.record.slug));
-  const rest = applicable.filter((a) => !inChanged.has(a.record.slug));
-  const lines = [];
-  if (changed.length > 0) {
-    lines.push("**Records this PR adds or changes** \u2014 merging accepts them.", "");
-    for (const { record, change } of changed) {
-      const next = record.fm["superseded-by"];
-      const by = change === "superseded" && next ? ` by \`${next}\`` : "";
-      const s = summary(record);
-      lines.push(`- **${change}**${by} \xB7 ${name(record)} \`${status(record)}\`${s ? ` \u2014 ${s}` : ""}`);
-    }
-  }
-  if (rest.length > 0) {
-    if (lines.length > 0) lines.push("");
-    lines.push("**Records that apply to the changed files**", "");
-    for (const { record, reasons } of rest) {
-      const open = status(record) === "undecided" ? " **Open question \u2014 don't settle it in this PR.**" : "";
-      const s = summary(record);
-      lines.push(`- ${name(record)} \`${status(record)}\`${open}${s ? ` \u2014 ${s}` : ""}`);
-      lines.push(`  <sub>matched by ${reasons.map((r) => r.replace(/^(scope|marker) (.*)$/, "$1 `$2`")).join(" \xB7 ")}</sub>`);
-    }
-  }
-  if (stale.length > 0) {
-    if (lines.length > 0) lines.push("");
-    lines.push("**Stale markers** \u2014 their record is superseded or deprecated.", "");
-    for (const { marker, record } of stale) {
-      const next = record.fm["superseded-by"];
-      const where = status(record) === "superseded" && next ? `superseded by \`${next}\`` : status(record);
-      lines.push(`- \`${marker.file}:${marker.line}\` \u2192 \`${marker.slug}\` (${where})`);
-    }
-  }
-  return lines;
-}
-function formatApplicable({ applicable, stale }) {
-  const lines = [];
-  for (const { record, reasons } of applicable) {
-    lines.push(formatLine(record));
-    for (const reason of reasons) lines.push(`    ${reason}`);
-  }
-  if (stale.length > 0) {
-    if (lines.length > 0) lines.push("");
-    lines.push("Stale markers (their record is superseded or deprecated):");
-    for (const { marker, record } of stale) {
-      lines.push(`  ${marker.file}:${marker.line}  ${marker.slug} (${formatStaleTarget(record)})`);
-    }
-  }
-  if (lines.length === 0) lines.push("No ADRs apply.");
-  return lines;
-}
-
-// src/records/match.mjs
-var import_picomatch2 = __toESM(require_picomatch2(), 1);
-import { existsSync as existsSync6 } from "node:fs";
-import { join as join9 } from "node:path";
-
-// src/records/search.mjs
-var DEFAULT_STATUSES = ["accepted", "undecided"];
-var STALE_STATUSES = ["superseded", "deprecated"];
-var PRIMARY_SECTIONS = ["Decision", "Context", "Reuse"];
-function parseStatusFilter(value) {
-  if (value === void 0) return DEFAULT_STATUSES;
-  if (value === "all") return STATUSES;
-  const list2 = value.split(",").map((s) => s.trim()).filter(Boolean);
-  const unknown = list2.filter((s) => !STATUSES.includes(s));
-  if (unknown.length > 0 || list2.length === 0) {
-    throw new CliError(`--status must be "all" or a comma list of: ${STATUSES.join(", ")}`, 2);
-  }
-  return list2;
-}
-function filterRecords(records, filter) {
-  const statuses = parseStatusFilter(filter.status);
-  const tags = filter.tags ?? [];
-  return records.filter((r) => {
-    if (!statuses.includes(status(r))) return false;
-    if (tags.length === 0) return true;
-    return tags.some((t) => recordTags(r).includes(t));
-  });
-}
-function newestFirst(a, b) {
-  return date(b).localeCompare(date(a)) || a.slug.localeCompare(b.slug);
-}
-function list(records, filter) {
-  return filterRecords(records, filter).sort(newestFirst);
-}
-function search(records, text, filter, vocab) {
-  const terms = tokenizeQuery(text).filter((w) => !GENERIC_WORDS.has(w));
-  if (terms.length === 0) return [];
-  const scored = [];
-  for (const r of filterRecords(records, filter)) {
-    const headRaw = `${r.slug} ${title(r)}`;
-    const headLower = headRaw.toLowerCase();
-    const headStems = buildStemSet(headRaw);
-    const primaryRaw = PRIMARY_SECTIONS.map((n) => sectionContent(section(r, n)?.body ?? "")).join("\n");
-    const primaryLower = primaryRaw.toLowerCase();
-    const primaryStems = buildStemSet(primaryRaw);
-    const restRaw = r.sections.filter((s) => !PRIMARY_SECTIONS.includes(s.name)).map((s) => sectionContent(s.body)).join("\n");
-    const restLower = restRaw.toLowerCase();
-    const restStems = buildStemSet(restRaw);
-    const own = recordTags(r);
-    let score = 0;
-    const viaTags = [];
-    for (const term of terms) {
-      if (matchesTerm(headLower, headStems, term)) score += 3;
-      if (matchesTerm(restLower, restStems, term)) score += 1;
-      if (matchesTerm(primaryLower, primaryStems, term)) {
-        score += 2;
-        continue;
-      }
-      const via = tagsForWord(vocab, term).filter((t) => own.includes(t));
-      if (via.length === 0) continue;
-      score += 2;
-      for (const t of via) if (!viaTags.includes(t)) viaTags.push(t);
-    }
-    if (score > 0) scored.push({ record: r, score, viaTags });
-  }
-  return scored.sort((a, b) => b.score - a.score || newestFirst(a.record, b.record));
-}
-
-// src/records/match.mjs
-function expandPaths(rels, files) {
-  const out = /* @__PURE__ */ new Set();
-  for (const rel of rels) {
-    const under = files.filter((f) => rel === "" || f.startsWith(`${rel}/`));
-    if (under.length > 0) under.forEach((f) => out.add(f));
-    else out.add(rel);
-  }
-  return [...out];
-}
-function applicableTo(root, records, paths) {
-  const bySlug = new Map(records.map((r) => [r.slug, r]));
-  const hits = /* @__PURE__ */ new Map();
-  const add = (record, reason) => {
-    const entry = hits.get(record.slug) ?? { record, reasons: [] };
-    if (!entry.reasons.includes(reason)) entry.reasons.push(reason);
-    hits.set(record.slug, entry);
-  };
-  for (const r of records) {
-    if (!DEFAULT_STATUSES.includes(status(r))) continue;
-    const globs = Array.isArray(r.fm.scope) ? r.fm.scope.filter((g) => typeof g === "string") : [];
-    for (const glob of globs) {
-      const isMatch = (0, import_picomatch2.default)(glob, { dot: true });
-      if (paths.some((p) => isMatch(p))) add(r, `scope ${glob}`);
-    }
-  }
-  const stale = [];
-  const existing = paths.filter((p) => existsSync6(join9(root, p)));
-  for (const marker of scanMarkers(root, existing)) {
-    const record = bySlug.get(marker.slug);
-    if (!record) continue;
-    if (STALE_STATUSES.includes(status(record))) stale.push({ marker, record });
-    else add(record, `marker ${marker.file}:${marker.line}`);
-  }
-  const applicable = [...hits.values()].sort((a, b) => newestFirst(a.record, b.record));
-  return { applicable, stale };
-}
-function applicableToDiff(root, records, ref) {
-  return applicableTo(root, records, changedFiles(root, ref));
-}
-function changedRecords(root, records, ref) {
-  const base = mergeBase(root, ref);
-  const atBase = new Set(filesAt(root, base, recordDir(root)));
-  const changed = new Set(changedFiles(root, ref));
-  const out = [];
-  for (const record of records.filter((r) => changed.has(r.file))) {
-    if (!atBase.has(record.file)) {
-      out.push({ record, change: "added" });
-      continue;
-    }
-    const before = status(parseRecord(record.slug, record.file, showAt(root, base, record.file)));
-    const after = status(record);
-    let change = "edited";
-    if (before !== after && (after === "superseded" || after === "deprecated")) change = after;
-    else if (before === "undecided" && after === "accepted") change = "resolved";
-    out.push({ record, change });
-  }
-  return out;
-}
-function refs(root, slug) {
-  const records = loadRecords(root);
-  if (!records.some((r) => r.slug === slug)) throw new CliError(`no record named ${slug}`, 1);
-  return scanAllMarkers(root).filter((m) => m.slug === slug);
-}
-
-// src/hooks/rules.mjs
-var import_picomatch3 = __toESM(require_picomatch2(), 1);
-import { createHash as createHash3 } from "node:crypto";
-import { readdirSync as readdirSync3, realpathSync as realpathSync4 } from "node:fs";
-import { join as join11 } from "node:path";
-
-// src/hooks/state.mjs
+// src/hooks/state.ts
 import { createHash as createHash2 } from "node:crypto";
-import { existsSync as existsSync7, lstatSync, mkdirSync, readFileSync as readFileSync5, renameSync, rmSync, statSync as statSync4, writeFileSync as writeFileSync2 } from "node:fs";
+import { existsSync as existsSync4, lstatSync, mkdirSync, readFileSync as readFileSync3, renameSync, rmSync, statSync as statSync4, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join as join10 } from "node:path";
+import { join as join5, resolve as resolve2 } from "node:path";
 var LOCK_RETRY_MS = 5;
 var LOCK_TIMEOUT_MS = 250;
 var STALE_LOCK_MS = 5e3;
@@ -10453,46 +9828,78 @@ var SLEEP_BUF = new Int32Array(new SharedArrayBuffer(4));
 function sleepMs(ms) {
   Atomics.wait(SLEEP_BUF, 0, 0, ms);
 }
+function getErrnoCode(err) {
+  if (err !== null && typeof err === "object" && "code" in err) {
+    const code = err.code;
+    return typeof code === "string" ? code : void 0;
+  }
+  return void 0;
+}
 function emptyState() {
   return { shown: [], flagged: [], roots: [], pending: [] };
 }
+function normalizePendingItem(raw) {
+  if (raw === null || typeof raw !== "object" || Array.isArray(raw)) return null;
+  const obj = raw;
+  if (typeof obj.sourceId !== "string" || obj.sourceId.length === 0) return null;
+  if (!Array.isArray(obj.keys) || obj.keys.length === 0 || !obj.keys.every((k) => typeof k === "string" && k.length > 0)) {
+    return null;
+  }
+  if (obj.data === null || typeof obj.data !== "object" || Array.isArray(obj.data)) return null;
+  return {
+    sourceId: obj.sourceId,
+    keys: [...obj.keys],
+    data: obj.data
+  };
+}
 function normalizeState(raw) {
-  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return emptyState();
-  const obj = (
-    /** @type {Record<string, unknown>} */
-    raw
-  );
+  if (raw === null || typeof raw !== "object" || Array.isArray(raw)) return emptyState();
+  const obj = raw;
+  const pending = [];
+  if (Array.isArray(obj.pending)) {
+    for (const entry of obj.pending) {
+      const normalized = normalizePendingItem(entry);
+      if (normalized) pending.push(normalized);
+    }
+  }
   return {
     shown: Array.isArray(obj.shown) ? obj.shown.filter((x) => typeof x === "string") : [],
     flagged: Array.isArray(obj.flagged) ? obj.flagged.filter((x) => typeof x === "string") : [],
     roots: Array.isArray(obj.roots) ? obj.roots.filter((x) => typeof x === "string") : [],
-    pending: Array.isArray(obj.pending) ? obj.pending.filter((x) => x !== null && typeof x === "object" && typeof /** @type {any} */
-    x.key === "string") : [],
+    pending,
     ...typeof obj.lastStopBlock === "string" ? { lastStopBlock: obj.lastStopBlock } : {}
   };
 }
 function defaultStateDir() {
+  const envDir = process.env.CHOCHIN_STATE_DIR;
+  if (typeof envDir === "string" && envDir.length > 0) {
+    return { dir: resolve2(envDir), isDefault: false };
+  }
   const uid = typeof process.getuid === "function" ? process.getuid() : null;
-  return join10(tmpdir(), `chochin-${uid ?? "user"}`);
+  return { dir: join5(tmpdir(), `chochin-${uid ?? "user"}`), isDefault: true };
 }
 function resolveStateDir(stateDir, create) {
-  const isDefault = stateDir === void 0;
-  const dir = isDefault ? defaultStateDir() : stateDir;
-  if (!existsSync7(dir)) {
+  const { dir, isDefault } = stateDir !== void 0 ? { dir: stateDir, isDefault: false } : defaultStateDir();
+  if (!existsSync4(dir)) {
     if (!create) return null;
     mkdirSync(dir, { recursive: true, mode: 448 });
   }
   if (isDefault && typeof process.getuid === "function") {
     const st = lstatSync(dir);
-    if (!st.isDirectory() || st.uid !== process.getuid()) {
+    if (!st.isDirectory() || st.uid !== process.getuid() || (st.mode & 18) !== 0) {
       throw new Error(`chochin: refusing to use unsafe state directory ${dir}`);
+    }
+  } else {
+    const st = statSync4(dir);
+    if (!st.isDirectory()) {
+      throw new Error(`chochin: state directory path is not a directory: ${dir}`);
     }
   }
   return dir;
 }
 function sessionFile(dir, scopeKey) {
   const hash = createHash2("sha256").update(scopeKey).digest("hex").slice(0, 24);
-  return join10(dir, `chochin-session-${hash}.json`);
+  return join5(dir, `chochin-session-${hash}.json`);
 }
 function acquireLock(lockDir) {
   const deadline = Date.now() + LOCK_TIMEOUT_MS;
@@ -10500,12 +9907,8 @@ function acquireLock(lockDir) {
     try {
       mkdirSync(lockDir);
       return;
-    } catch (e) {
-      const code = (
-        /** @type {NodeJS.ErrnoException} */
-        e.code
-      );
-      if (code !== "EEXIST") throw e;
+    } catch (err) {
+      if (getErrnoCode(err) !== "EEXIST") throw err;
     }
     try {
       const st = statSync4(lockDir);
@@ -10530,63 +9933,80 @@ function releaseLock(lockDir) {
   }
 }
 function readStateFile(path) {
-  if (!existsSync7(path)) return emptyState();
+  if (!existsSync4(path)) return emptyState();
   try {
-    return normalizeState(JSON.parse(readFileSync5(path, "utf8")));
+    return normalizeState(JSON.parse(readFileSync3(path, "utf8")));
   } catch {
     return emptyState();
   }
 }
-function writeStateAtomic(path, state) {
+function writeStateAtomic(path, serialized) {
   const tmp = `${path}.tmp.${process.pid}.${Date.now()}.${Math.random().toString(36).slice(2, 8)}`;
   try {
-    writeFileSync2(tmp, JSON.stringify(state), { mode: 384 });
+    writeFileSync(tmp, serialized, { mode: 384 });
     for (let attempt = 0; ; attempt++) {
       try {
         renameSync(tmp, path);
         return;
-      } catch (e) {
-        const code = (
-          /** @type {NodeJS.ErrnoException} */
-          e.code
-        );
+      } catch (err) {
+        const code = getErrnoCode(err);
         if ((code === "EPERM" || code === "EACCES") && attempt < RENAME_RETRIES) {
           sleepMs(RENAME_RETRY_MS);
           continue;
         }
-        throw e;
+        throw err;
       }
     }
-  } catch (e) {
+  } catch (err) {
     try {
       rmSync(tmp, { force: true });
     } catch {
     }
-    throw e;
+    throw err;
   }
 }
-function withSession(scopeKey, fn, stateDir) {
-  if (!scopeKey) return fn(emptyState());
-  const dir = resolveStateDir(stateDir, true);
-  if (!dir) return fn(emptyState());
-  const path = sessionFile(dir, scopeKey);
-  const lockDir = `${path}.lock`;
-  acquireLock(lockDir);
-  try {
-    const state = readStateFile(path);
-    const result = fn(state);
-    writeStateAtomic(path, state);
-    return result;
-  } finally {
-    releaseLock(lockDir);
+var FileSessionStore = class {
+  stateDir;
+  constructor(stateDir) {
+    this.stateDir = stateDir;
   }
-}
-function readSession(scopeKey, stateDir) {
-  if (!scopeKey) return emptyState();
-  const dir = resolveStateDir(stateDir, false);
-  if (!dir) return emptyState();
-  return readStateFile(sessionFile(dir, scopeKey));
-}
+  /** Resolves the session JSON file path for `scopeKey`, or `null` if the state directory does not exist yet. */
+  sessionFilePath(scopeKey) {
+    const dir = resolveStateDir(this.stateDir, false);
+    return dir ? sessionFile(dir, scopeKey) : null;
+  }
+  read(scopeKey) {
+    if (!scopeKey) return emptyState();
+    const dir = resolveStateDir(this.stateDir, false);
+    if (!dir) return emptyState();
+    return readStateFile(sessionFile(dir, scopeKey));
+  }
+  update(scopeKey, fn) {
+    if (!scopeKey) return fn(emptyState());
+    const dir = resolveStateDir(this.stateDir, true);
+    if (!dir) return fn(emptyState());
+    const path = sessionFile(dir, scopeKey);
+    const lockDir = `${path}.lock`;
+    acquireLock(lockDir);
+    try {
+      const state = readStateFile(path);
+      const before = JSON.stringify(state);
+      const result = fn(state);
+      const after = JSON.stringify(state);
+      if (after !== before) writeStateAtomic(path, after);
+      return result;
+    } finally {
+      releaseLock(lockDir);
+    }
+  }
+  clearAgent(agentKey) {
+    if (!agentKey) return;
+    this.update(agentKey, (state) => {
+      state.shown = [];
+      state.pending = [];
+    });
+  }
+};
 function seen(root, key) {
   return `${root}\0${key}`;
 }
@@ -10594,256 +10014,1143 @@ function noteKnown(state, root, slugs) {
   if (slugs.length === 0) return;
   state.shown = [.../* @__PURE__ */ new Set([...state.shown, ...slugs.map((slug) => seen(root, slug))])];
 }
-function clearAgentState(agentKey, stateDir) {
-  if (!agentKey) return;
-  withSession(
-    agentKey,
-    (state) => {
-      state.shown = [];
-      state.pending = [];
-    },
-    stateDir
-  );
-}
 
-// src/hooks/rules.mjs
-var CLAUDE_RULES_DIR = ".claude/rules";
-var AGENTS_RULES_DIR = ".agents/rules";
-function splitGlobs(raw) {
-  const parts = [];
-  let depth = 0;
-  let start = 0;
-  for (let i = 0; i < raw.length; i++) {
-    const ch = raw[i];
-    if (ch === "{") depth++;
-    else if (ch === "}" && depth > 0) depth--;
-    else if (ch === "," && depth === 0) {
-      parts.push(raw.slice(start, i));
-      start = i + 1;
-    }
-  }
-  parts.push(raw.slice(start));
-  return parts.map((s) => s.trim()).filter(Boolean);
-}
-function extractGlobs(dir, fm) {
-  if (dir === CLAUDE_RULES_DIR) {
-    const raw = fm.paths;
-    const list2 = Array.isArray(raw) ? raw : typeof raw === "string" ? [raw] : [];
-    return list2.filter((p) => typeof p === "string").map((p) => p.trim()).filter(Boolean);
-  }
-  if (dir === AGENTS_RULES_DIR) {
-    if (fm.trigger !== "glob") return [];
-    const raw = fm.globs;
-    if (typeof raw === "string") return splitGlobs(raw);
-    if (Array.isArray(raw)) {
-      return raw.filter((p) => typeof p === "string").flatMap((p) => splitGlobs(p));
-    }
+// src/hooks/checks/comments.ts
+function safeChangedComments(root, near) {
+  try {
+    return changedComments(root, "HEAD", near);
+  } catch {
     return [];
   }
-  return [];
 }
-function loadScopedRules(root) {
-  const rules = [];
-  for (const dir of [CLAUDE_RULES_DIR, AGENTS_RULES_DIR]) {
-    const baseDir = join11(root, dir);
-    let files;
-    try {
-      files = readdirSync3(baseDir, { recursive: true, encoding: "utf8" }).filter((f) => f.endsWith(".md")).map((f) => toPosix(f)).sort();
-    } catch {
-      continue;
+var LongCommentStopCheck = class {
+  id = "comments";
+  prepare({ root, where, flagged, ctx }) {
+    const cfg = readConfig(root);
+    const commentsConfig = cfg.errors.length > 0 ? null : cfg.config.comments;
+    if (!commentsConfig) return null;
+    const seenKeys = new Set(flagged);
+    const candidates = [];
+    for (const block of safeChangedComments(root, commentsConfig.near)) {
+      const key = seen(root, blockKey(block));
+      if (seenKeys.has(key)) continue;
+      seenKeys.add(key);
+      candidates.push({ block, key });
     }
-    for (const file of files) {
-      try {
-        const abs = join11(baseDir, file);
-        const text = readTextFile(abs);
-        if (text === null) continue;
-        const { frontmatterRaw, body: rawBody, doc, data } = parseFrontmatter(text);
-        if (frontmatterRaw === null || !doc || doc.errors.length > 0) continue;
-        const globs = extractGlobs(dir, data);
-        if (globs.length === 0) continue;
-        const body = rawBody.trim();
-        if (!body) continue;
-        const isMatch = (0, import_picomatch3.default)(globs, { dot: true });
-        const bodyHash = createHash3("sha256").update(body).digest("hex").slice(0, 16);
-        const realPath = realpathSync4.native(abs);
-        rules.push({
-          root,
-          dir,
-          path: `${dir}/${file}`,
-          realPath,
-          body,
-          bodyHash,
-          isMatch
-        });
-      } catch {
+    if (candidates.length === 0) return null;
+    return {
+      flagKeys: candidates.map((c) => c.key),
+      format(claimedKeys) {
+        const fresh = candidates.filter((c) => claimedKeys.has(c.key)).map((c) => c.block);
+        if (fresh.length === 0) return [];
+        const rule = commentsConfig.rule ? `the comment rule in ${commentsConfig.rule}` : "the repo's comment rule";
+        return [
+          `${fresh.length} comment(s) longer than ${commentsConfig.maxLines} lines in or near your changes${where}. Classify each one by ${rule} before finishing (${ctx.skillName} flow 7, Long comment):`,
+          ...fresh.map((b) => `  ${formatBlock(b)}`)
+        ];
+      }
+    };
+  }
+};
+
+// src/scan/markers.ts
+import { join as join6 } from "node:path";
+
+// src/core/regex.ts
+function escapeRegExp(s) {
+  return s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+// src/scan/markers.ts
+function markerPattern(marker) {
+  return new RegExp(`(?<!\\w)${escapeRegExp(marker)} ([a-z0-9]+(?:-[a-z0-9]+)*):`, "g");
+}
+function markerPosixPattern(marker) {
+  return `${escapeRegExp(marker)} [a-z0-9]+(-[a-z0-9]+)*:`;
+}
+function isScanned(cfg, file) {
+  return !file.startsWith(`${cfg.records}/`) && file !== cfg.tags && !isSkippedPath(cfg.skip, file);
+}
+function extractLineMarkers(file, lineNum, line, pattern) {
+  const found = [];
+  pattern.lastIndex = 0;
+  for (const m of line.matchAll(pattern)) {
+    const text = line.slice(m.index).replace(/\s*(\*\/|-->)\s*$/, "").trim();
+    found.push({ file, line: lineNum, slug: m[1], text });
+  }
+  return found;
+}
+function parseMarkers(file, content, marker = "ADR") {
+  const pattern = typeof marker === "string" ? markerPattern(marker) : marker;
+  const found = [];
+  const lines = content.split(/\r?\n/);
+  for (let i = 0; i < lines.length; i++) {
+    found.push(...extractLineMarkers(file, i + 1, lines[i], pattern));
+  }
+  return found;
+}
+function scanFile(root, file, compiled) {
+  const text = readTextFile(join6(root, file));
+  if (text === null) return [];
+  return parseMarkers(file, text, compiled);
+}
+function scanMarkers(root, files) {
+  if (files.length === 0) return [];
+  const cfg = config(root);
+  const scanned = files.filter((f) => isScanned(cfg, f));
+  if (scanned.length === 0) return [];
+  const pattern = markerPattern(cfg.marker);
+  return scanned.flatMap((f) => scanFile(root, f, pattern));
+}
+function scanAllMarkers(root) {
+  const cfg = config(root);
+  const pattern = markerPattern(cfg.marker);
+  const grepHits = gitGrep(root, markerPosixPattern(cfg.marker));
+  if (grepHits === null) {
+    return listFiles(root).filter((f) => isScanned(cfg, f)).flatMap((f) => scanFile(root, f, pattern));
+  }
+  const found = [];
+  for (const hit of grepHits) {
+    if (!isScanned(cfg, hit.file)) continue;
+    found.push(...extractLineMarkers(hit.file, hit.line, hit.content, pattern));
+  }
+  for (const file of untrackedFiles(root)) {
+    if (!isScanned(cfg, file)) continue;
+    found.push(...scanFile(root, file, pattern));
+  }
+  return found;
+}
+
+// src/vocab/stem.ts
+var SLUG_RE = /^[a-z0-9]+(-[a-z0-9]+)*$/;
+var GENERIC_WORDS = new Set(
+  "a an and are as at be by can could do does for from get has have how i if in into is it its my need of on or our should so that the their they this to via want we what when where which why with without you change changes code fix handle make new support thing things use using way work".split(" ")
+);
+function wordForms(word) {
+  const w = word.toLowerCase();
+  const forms = [w];
+  if (w.length > 3 && w.endsWith("ies")) forms.push(`${w.slice(0, -3)}y`);
+  if (w.length > 3 && w.endsWith("es")) forms.push(w.slice(0, -2));
+  if (w.length > 3 && w.endsWith("s") && !w.endsWith("ss")) forms.push(w.slice(0, -1));
+  if (w.length > 4 && w.endsWith("ied")) forms.push(`${w.slice(0, -3)}y`);
+  for (const suffix of ["ed", "ing"]) {
+    if (w.length <= suffix.length + 2 || !w.endsWith(suffix)) continue;
+    const stem = w.slice(0, -suffix.length);
+    forms.push(stem, `${stem}e`);
+    if (/([b-df-hj-np-tv-z])\1$/.test(stem)) forms.push(stem.slice(0, -1));
+  }
+  return forms;
+}
+function tokenizeQuery(text) {
+  return text.toLowerCase().split(/\s+/).map((w) => w.replace(/^[^a-z0-9]+|[^a-z0-9]+$/g, "")).filter(Boolean);
+}
+function buildStemSet(text) {
+  const stems = /* @__PURE__ */ new Set();
+  const rawWords = text.split(/[^A-Za-z0-9]+/).filter(Boolean);
+  for (const raw of rawWords) {
+    for (const f of wordForms(raw.toLowerCase())) stems.add(f);
+    const split = raw.replace(/([a-z0-9])([A-Z])/g, "$1 $2").replace(/([A-Z]+)([A-Z][a-z])/g, "$1 $2");
+    if (split !== raw) {
+      for (const part of split.split(" ")) {
+        if (part) for (const f of wordForms(part.toLowerCase())) stems.add(f);
       }
     }
   }
-  return rules;
+  return stems;
 }
-function ruleKey(rule) {
-  return seen(rule.root, `rule:${rule.bodyHash}`);
+function matchesTerm(lowerText, stems, term) {
+  const clean = term.toLowerCase();
+  if (!clean) return false;
+  if (!clean.includes("-")) {
+    return wordForms(clean).some((f) => stems.has(f));
+  }
+  const parts = clean.split("-").filter(Boolean);
+  if (parts.length === 0) return false;
+  const head = parts.slice(0, -1).map(escapeRegExp);
+  const lastForms = [...new Set(wordForms(parts[parts.length - 1]))].map(escapeRegExp);
+  const tail = lastForms.length === 1 ? lastForms[0] : `(?:${lastForms.join("|")})`;
+  const pattern = [...head, `${tail}(?:s|es|ed|ing)?`].join("[-\\s]+");
+  return new RegExp(`(?<![a-z0-9])${pattern}(?![a-z0-9])`).test(lowerText);
 }
-function ruleRealpathKey(rule) {
-  return seen(rule.root, `rulepath:${rule.realPath}`);
+
+// src/vocab/vocabulary.ts
+var import_yaml3 = __toESM(require_dist(), 1);
+import { existsSync as existsSync5, mkdirSync as mkdirSync2, readFileSync as readFileSync4, writeFileSync as writeFileSync2 } from "node:fs";
+import { dirname as dirname2, join as join7 } from "node:path";
+var TAG_KEYS = ["covers", "keywords"];
+function parseWords(list2) {
+  return [
+    ...new Set(
+      (list2 ?? "").split(",").map((k) => k.trim().toLowerCase()).filter(Boolean)
+    )
+  ];
 }
-function matchesRel(rule, root, rel) {
-  if (rule.isMatch(rel)) return true;
-  if (rule.isMatch(`/${rel}`)) return true;
-  const posixAbs = toPosix(join11(root, rel));
-  return rule.isMatch(posixAbs);
+function tagUsage(items) {
+  const usage = /* @__PURE__ */ new Map();
+  for (const r of items) {
+    for (const t of r.tags) usage.set(t, (usage.get(t) ?? 0) + 1);
+  }
+  return usage;
 }
-function matchScopedRules(root, rels, opts = {}) {
-  if (rels.length === 0) return { items: [], silentShownKeys: [] };
-  const seenSet = new Set(opts.shown ?? []);
-  const nativeDirs = new Set(opts.nativeRuleDirs ?? []);
-  const matching = loadScopedRules(root).filter((rule) => rels.some((rel) => matchesRel(rule, root, rel)));
-  const silentShownKeys = [];
-  for (const rule of matching) {
-    if (!nativeDirs.has(rule.dir)) continue;
-    const bk = ruleKey(rule);
-    const pk = ruleRealpathKey(rule);
-    if (!seenSet.has(bk)) {
-      seenSet.add(bk);
-      silentShownKeys.push(bk);
+function assertSpecific(words) {
+  const generic = words.filter((k) => GENERIC_WORDS.has(k));
+  if (generic.length > 0) throw new CliError(`"${generic[0]}" is too generic to be a keyword`, 1);
+}
+function insertTag(doc, map, name, def) {
+  const node = doc.createNode({ covers: def.covers, keywords: def.keywords });
+  const pair = doc.createPair(name, node);
+  const at = map.items.findIndex((p) => String((0, import_yaml3.isScalar)(p.key) ? p.key.value : p.key) > name);
+  map.items.splice(at < 0 ? map.items.length : at, 0, pair);
+}
+var Vocabulary = class _Vocabulary {
+  root;
+  file;
+  doc;
+  tags;
+  errors;
+  constructor(root, file, doc, tags, errors) {
+    this.root = root;
+    this.file = file;
+    this.doc = doc;
+    this.tags = tags;
+    this.errors = errors;
+  }
+  /**
+   * Loads and validates the tag vocabulary (`tags.yaml` / `tags.yml`).
+   * Collects schema problems rather than throwing so `lint` can report all of them.
+   */
+  static load(root) {
+    const file = tagsFile(root);
+    const path = join7(root, file);
+    if (!existsSync5(path)) {
+      return new _Vocabulary(root, file, null, /* @__PURE__ */ new Map(), [`${file} is missing`]);
     }
-    if (!seenSet.has(pk)) {
-      seenSet.add(pk);
-      silentShownKeys.push(pk);
+    const doc = (0, import_yaml3.parseDocument)(readFileSync4(path, "utf8"));
+    if (doc.errors.length > 0) {
+      return new _Vocabulary(
+        root,
+        file,
+        doc,
+        /* @__PURE__ */ new Map(),
+        doc.errors.map((e) => `${file}: ${e.message.split("\n")[0]}`)
+      );
+    }
+    const raw = doc.toJS();
+    const tags = /* @__PURE__ */ new Map();
+    const errors = [];
+    if (raw === null || raw === void 0) return new _Vocabulary(root, file, doc, tags, errors);
+    if (typeof raw !== "object" || Array.isArray(raw)) {
+      return new _Vocabulary(root, file, doc, tags, [`${file} must map each tag to { covers, keywords }`]);
+    }
+    for (const [name, def] of Object.entries(raw)) {
+      const e = (m) => {
+        errors.push(`tag ${name}: ${m}`);
+      };
+      if (!SLUG_RE.test(name)) e("name must be lowercase words joined by -");
+      if (!def || typeof def !== "object" || Array.isArray(def)) {
+        e("must be a map with covers and keywords");
+        continue;
+      }
+      const obj = def;
+      for (const key of Object.keys(obj)) {
+        if (!TAG_KEYS.includes(key)) e(`unknown key "${key}"`);
+      }
+      const covers = typeof obj.covers === "string" ? obj.covers.trim() : "";
+      if (!covers) e("covers must say what the tag covers");
+      const keywords = Array.isArray(obj.keywords) ? obj.keywords : [];
+      if (keywords.length === 0 || !keywords.every((k) => typeof k === "string" && k.trim() !== "")) {
+        e("keywords must be a non-empty list of words");
+      }
+      const words = keywords.filter((k) => typeof k === "string");
+      const notLower = words.filter((k) => k !== k.toLowerCase());
+      if (notLower.length > 0) e(`keywords must be lowercase: ${notLower.join(", ")}`);
+      const dupes = words.filter((k, i) => words.indexOf(k) !== i);
+      if (dupes.length > 0) e(`duplicate keywords: ${[...new Set(dupes)].join(", ")}`);
+      const generic = words.filter((k) => GENERIC_WORDS.has(k));
+      if (generic.length > 0) e(`too generic to be keywords: ${generic.join(", ")}`);
+      tags.set(name, { name, covers, keywords: words });
+    }
+    return new _Vocabulary(root, file, doc, tags, errors);
+  }
+  has(tag) {
+    return this.tags.has(tag);
+  }
+  /** Tags whose name or keywords match `word` or one of its stemmed base forms. */
+  tagsForWord(word) {
+    const forms = wordForms(word);
+    return [...this.tags.values()].filter((t) => {
+      const nameForms = wordForms(t.name);
+      return forms.some(
+        (f) => nameForms.includes(f) || t.keywords.some((k) => wordForms(k).includes(f))
+      );
+    }).map((t) => t.name);
+  }
+  /** Search terms that find no tag and are not generic words: candidates for future keyword additions. */
+  nonKeywords(text) {
+    const words = tokenizeQuery(text).filter((w) => !GENERIC_WORDS.has(w) && this.tagsForWord(w).length === 0);
+    return [...new Set(words)];
+  }
+  unknownTagMessage(tag) {
+    const candidates = this.tagsForWord(tag);
+    const hint = candidates.length > 0 ? `; it is a keyword of: ${candidates.join(", ")}` : "; run chochin tags";
+    return `unknown tag "${tag}"${hint}`;
+  }
+  assertKnown(tags) {
+    const unknown = tags.filter((t) => !this.tags.has(t));
+    if (unknown.length > 0) {
+      throw new CliError(unknown.map((t) => this.unknownTagMessage(t)).join("\n"), 1);
     }
   }
-  const items = [];
-  for (const rule of matching) {
-    if (nativeDirs.has(rule.dir)) continue;
-    const bk = ruleKey(rule);
-    const pk = ruleRealpathKey(rule);
-    if (seenSet.has(bk) || seenSet.has(pk)) continue;
-    seenSet.add(bk);
-    seenSet.add(pk);
-    items.push({
-      key: bk,
-      kind: "rule",
-      root,
-      file: rule.path,
-      body: rule.body,
-      realpathKey: pk
+  /**
+   * Ranks tags by how many of their words (name + keywords) match the item's prose
+   * using the same whole-word stemming as `search`. Ties favor rarer tags.
+   */
+  suggest(item, items, limit = 5) {
+    const raw = item.prose;
+    const lower = raw.toLowerCase();
+    const stems = buildStemSet(raw);
+    const usage = tagUsage(items);
+    return [...this.tags.values()].map((t) => {
+      const nameCoveredByKeyword = t.keywords.some((k) => {
+        const kf = wordForms(k);
+        return wordForms(t.name).some((nf) => kf.includes(nf));
+      });
+      const candidates = nameCoveredByKeyword ? t.keywords : [t.name, ...t.keywords];
+      return {
+        tag: t.name,
+        matched: candidates.filter((w, i, all) => all.indexOf(w) === i && matchesTerm(lower, stems, w))
+      };
+    }).filter((s) => s.matched.length > 0).sort((a, b) => b.matched.length - a.matched.length || (usage.get(a.tag) ?? 0) - (usage.get(b.tag) ?? 0)).slice(0, limit);
+  }
+  /** Formats tag suggestions with their matched words and `covers` descriptions. */
+  formatSuggestions(suggestions) {
+    if (suggestions.length === 0) return ["No tag matches; add one with chochin tags add."];
+    return suggestions.flatMap((s) => [
+      `${s.tag}  ${s.matched.length}  ${s.matched.join(", ")}`,
+      `    covers: ${this.tags.get(s.tag)?.covers ?? ""}`
+    ]);
+  }
+  requireDoc() {
+    if (!this.doc || this.doc.errors.length > 0) {
+      throw new CliError(`${this.file} doesn't parse; fix it first`, 1);
+    }
+    const doc = this.doc;
+    if (doc.contents === null) doc.contents = doc.createNode({});
+    if (!(0, import_yaml3.isMap)(doc.contents)) throw new CliError(`${this.file} must be a map of tags`, 1);
+    return { doc, map: doc.contents };
+  }
+  /** Writes every tag's keywords one per line, sorted, so parallel branches merge cleanly. */
+  save(doc) {
+    if ((0, import_yaml3.isMap)(doc.contents)) {
+      for (const pair of doc.contents.items) {
+        const seq = (0, import_yaml3.isMap)(pair.value) ? pair.value.get("keywords", true) : null;
+        if (!(0, import_yaml3.isSeq)(seq)) continue;
+        seq.flow = false;
+        const key = (item) => String((0, import_yaml3.isScalar)(item) ? item.value : item);
+        seq.items.sort((a, b) => key(a) < key(b) ? -1 : key(a) > key(b) ? 1 : 0);
+      }
+    }
+    const dest = join7(this.root, tagsFile(this.root));
+    mkdirSync2(dirname2(dest), { recursive: true });
+    writeFileSync2(dest, doc.toString(YAML_STYLE));
+  }
+  overlaps(name, words) {
+    const notes = [];
+    for (const w of [name, ...words]) {
+      const others = this.tagsForWord(w).filter((t) => t !== name);
+      if (others.length > 0) notes.push(`"${w}" is also on: ${others.join(", ")}`);
+    }
+    return notes;
+  }
+  /** Adds a tag to the vocabulary. Returns notes about keywords already present on other tags. */
+  add(name, opts) {
+    if (!SLUG_RE.test(name)) throw new CliError(`"${name}" is not a valid tag (lowercase words joined by -)`, 1);
+    const covers = (opts.covers ?? "").trim();
+    const keywords = parseWords(opts.keywords);
+    if (!covers) throw new CliError("tags add needs --covers", 2);
+    if (keywords.length === 0) throw new CliError("tags add needs --keywords", 2);
+    assertSpecific(keywords);
+    if (this.tags.has(name)) throw new CliError(`tag ${name} already exists; use tags edit`, 1);
+    const { doc, map } = this.requireDoc();
+    const tag = { name, covers, keywords };
+    insertTag(doc, map, name, tag);
+    this.save(doc);
+    const notes = this.overlaps(name, keywords);
+    this.tags.set(name, tag);
+    return notes;
+  }
+  /** Edits an existing tag's `covers` or keywords. Returns notes about skipped words and overlapping keywords. */
+  edit(name, opts) {
+    const requested = parseWords(opts.add);
+    const remove = parseWords(opts.remove);
+    const covers = opts.covers?.trim();
+    if (covers === void 0 && requested.length === 0 && remove.length === 0) {
+      throw new CliError("tags edit needs --covers, --add or --remove", 2);
+    }
+    if (covers === "") throw new CliError("--covers can't be empty", 2);
+    assertSpecific(requested);
+    const tag = this.tags.get(name);
+    if (!tag) throw new CliError(this.unknownTagMessage(name), 1);
+    const missing = remove.filter((k) => !tag.keywords.includes(k));
+    if (missing.length > 0) throw new CliError(`tag ${name} has no keyword(s): ${missing.join(", ")}`, 1);
+    const known = requested.filter((k) => this.tagsForWord(k).includes(name));
+    const add = requested.filter((k) => !known.includes(k));
+    const next = [...tag.keywords.filter((k) => !remove.includes(k)), ...add];
+    if (next.length === 0) throw new CliError(`tag ${name} would have no keywords left`, 1);
+    const { doc, map } = this.requireDoc();
+    const def = map.get(name, true);
+    if (!(0, import_yaml3.isMap)(def)) throw new CliError(`tag ${name} isn't a map in ${this.file}`, 1);
+    if (covers !== void 0) {
+      const node = def.get("covers", true);
+      if ((0, import_yaml3.isScalar)(node)) node.value = covers;
+      else def.set("covers", covers);
+    }
+    const seq = def.get("keywords", true);
+    if ((0, import_yaml3.isSeq)(seq)) {
+      seq.items = seq.items.filter((item) => !((0, import_yaml3.isScalar)(item) && remove.includes(String(item.value))));
+      for (const k of add) seq.add(k);
+    } else {
+      def.set("keywords", doc.createNode(next));
+    }
+    this.save(doc);
+    const notes = [...known.map((k) => `"${k}" already finds ${name}; not added`), ...this.overlaps(name, add)];
+    this.tags.set(name, { name, covers: covers ?? tag.covers, keywords: next });
+    return notes;
+  }
+  /** Verifies the vocabulary file parsed cleanly and is writable before cross-aggregate edits. */
+  assertWritable() {
+    this.requireDoc();
+  }
+  /** Folds `from`'s keywords and name into `into` in `tags.yaml` (renaming when `into` is new). */
+  mergeEntry(from, into) {
+    if (from === into) throw new CliError("a tag can't be merged into itself", 2);
+    if (!SLUG_RE.test(into)) throw new CliError(`"${into}" is not a valid tag (lowercase words joined by -)`, 1);
+    const source = this.tags.get(from);
+    if (!source) throw new CliError(this.unknownTagMessage(from), 1);
+    const target = this.tags.get(into);
+    const { doc, map } = this.requireDoc();
+    const folded = [
+      ...target?.keywords ?? [],
+      ...source.keywords,
+      ...GENERIC_WORDS.has(from) ? [] : [from]
+    ].filter((k, i, all) => k !== into && all.indexOf(k) === i);
+    const merged = { name: into, covers: target?.covers ?? source.covers, keywords: folded };
+    map.delete(from);
+    if (target) map.delete(into);
+    insertTag(doc, map, into, merged);
+    this.save(doc);
+    this.tags.delete(from);
+    this.tags.set(into, merged);
+    return { renamed: !target };
+  }
+  /** Deletes `name` from `tags.yaml` (callers must verify no record still references it). */
+  removeEntry(name) {
+    if (!this.tags.has(name)) throw new CliError(this.unknownTagMessage(name), 1);
+    const { doc, map } = this.requireDoc();
+    map.delete(name);
+    this.save(doc);
+    this.tags.delete(name);
+  }
+};
+
+// src/records/record.ts
+var import_yaml4 = __toESM(require_dist(), 1);
+var STATUSES = ["accepted", "undecided", "superseded", "deprecated"];
+var FRONTMATTER_KEYS = [
+  "status",
+  "date",
+  "tags",
+  "scope",
+  "exemplars",
+  "supersedes",
+  "superseded-by"
+];
+function sectionContent(body) {
+  return body.replace(/<!--[\s\S]*?-->/g, "").trim();
+}
+function isRecordStatus(value) {
+  return typeof value === "string" && STATUSES.includes(value);
+}
+function frontmatterText(doc) {
+  if ((0, import_yaml4.isMap)(doc.contents)) {
+    const rank = (pair) => {
+      const key = String((0, import_yaml4.isScalar)(pair.key) ? pair.key.value : pair.key);
+      const i = FRONTMATTER_KEYS.indexOf(key);
+      return i === -1 ? FRONTMATTER_KEYS.length : i;
+    };
+    doc.contents.items.sort((a, b) => rank(a) - rank(b));
+  }
+  return doc.toString(YAML_STYLE);
+}
+var AdrRecord = class _AdrRecord {
+  slug;
+  file;
+  frontmatterRaw;
+  rest;
+  doc;
+  fm;
+  titles;
+  preamble;
+  sections;
+  constructor(params) {
+    this.slug = params.slug;
+    this.file = params.file;
+    this.frontmatterRaw = params.frontmatterRaw;
+    this.rest = params.rest;
+    this.doc = params.doc;
+    this.fm = params.fm;
+    this.titles = params.titles;
+    this.preamble = params.preamble;
+    this.sections = params.sections;
+  }
+  /**
+   * Parses an ADR Markdown file into frontmatter, `# Title` lines, and `##` sections.
+   * Respects fenced code blocks by tracking fence character and opening length (so 4-backtick fences
+   * wrapping 3-backtick examples do not corrupt section boundaries).
+   */
+  static parse(slug, file, text) {
+    const { frontmatterRaw, body: rest, doc, data: fm } = parseFrontmatter(text);
+    const titles = [];
+    const sections = [];
+    let preamble = "";
+    let fence = null;
+    for (const line of rest.split("\n")) {
+      const fenceMatch = /^\s*(`{3,}|~{3,})(.*)$/.exec(line);
+      if (fenceMatch) {
+        const marker = fenceMatch[1];
+        const info = fenceMatch[2].trim();
+        if (!fence) {
+          if (!(marker[0] === "`" && info.includes("`"))) {
+            fence = { char: marker[0], len: marker.length };
+          }
+        } else if (marker[0] === fence.char && marker.length >= fence.len && info === "") {
+          fence = null;
+        }
+      }
+      const heading = fence ? null : /^(#{1,2}) (.*)$/.exec(line);
+      if (heading?.[1] === "##") {
+        sections.push({ name: heading[2].trim(), body: "" });
+        continue;
+      }
+      if (heading?.[1] === "#") titles.push(heading[2].trim());
+      const current = sections[sections.length - 1];
+      if (current) current.body += line + "\n";
+      else preamble += line + "\n";
+    }
+    return new _AdrRecord({ slug, file, frontmatterRaw, rest, doc, fm, titles, preamble, sections });
+  }
+  get title() {
+    return this.titles[0] ?? this.slug;
+  }
+  get status() {
+    return isRecordStatus(this.fm.status) ? this.fm.status : "unknown";
+  }
+  get date() {
+    return typeof this.fm.date === "string" ? this.fm.date : "";
+  }
+  /** First sentence of `## Decision`, or of `## Context` for an undecided record. */
+  get summary() {
+    const s = this.section(this.status === "undecided" ? "Context" : "Decision");
+    if (!s) return "";
+    const paragraph = sectionContent(s.body).split(/\n\s*\n/)[0] ?? "";
+    const flat = paragraph.replace(/\s+/g, " ").trim();
+    const sentence = /^(.+?[.!?])(\s|$)/.exec(flat);
+    return sentence ? sentence[1] : flat;
+  }
+  get tags() {
+    return Array.isArray(this.fm.tags) ? this.fm.tags.filter((t) => typeof t === "string") : [];
+  }
+  get scope() {
+    return Array.isArray(this.fm.scope) ? this.fm.scope.filter((g) => typeof g === "string") : [];
+  }
+  get supersededBy() {
+    return typeof this.fm["superseded-by"] === "string" ? this.fm["superseded-by"] : null;
+  }
+  /** Title and all guidance-stripped section bodies joined for full-text matching. */
+  get prose() {
+    return [this.title, ...this.sections.map((s) => sectionContent(s.body))].join("\n");
+  }
+  section(name) {
+    return this.sections.find((s) => s.name === name);
+  }
+  /** Serializes edited frontmatter back while leaving prose untouched. */
+  serializeFrontmatter() {
+    if (!this.doc) throw new Error(`${this.file} has no frontmatter`);
+    return `---
+${frontmatterText(this.doc)}---
+${this.rest}`;
+  }
+  /** Serializes a record whose sections were edited. */
+  serialize() {
+    if (!this.doc) throw new Error(`${this.file} has no frontmatter`);
+    const body = this.preamble + this.sections.map((s) => `## ${s.name}
+${s.body}`).join("");
+    const text = `---
+${frontmatterText(this.doc)}---
+${body}`;
+    return text.trimEnd() + "\n";
+  }
+};
+
+// src/records/repository.ts
+var import_yaml5 = __toESM(require_dist(), 1);
+import { existsSync as existsSync6, mkdirSync as mkdirSync3, readdirSync as readdirSync2, readFileSync as readFileSync5, writeFileSync as writeFileSync3 } from "node:fs";
+import { dirname as dirname3, join as join9, relative as relative3, resolve as resolvePath } from "node:path";
+
+// src/records/validate.ts
+var import_picomatch = __toESM(require_picomatch2(), 1);
+import { join as join8 } from "node:path";
+var EXEMPLAR_KEYS = ["path", "symbol"];
+var MAX_EXEMPLARS = 3;
+var MAX_TAGS = 3;
+function hasWholeWord(text, symbol) {
+  return new RegExp(`(?<![A-Za-z0-9_])${escapeRegExp(symbol)}(?![A-Za-z0-9_])`).test(text);
+}
+function scopeErrors(files, globs) {
+  const errors = [];
+  for (const glob of globs) {
+    if (glob.trim() === "") {
+      errors.push("scope glob cannot be empty");
+      continue;
+    }
+    let isMatch;
+    try {
+      isMatch = (0, import_picomatch.default)(glob, { dot: true });
+    } catch {
+      errors.push(`invalid scope glob: ${glob}`);
+      continue;
+    }
+    if (!files.some((f) => isMatch(f))) {
+      errors.push(`scope glob matches no file: ${glob}`);
+    }
+  }
+  return errors;
+}
+function exemplarErrors(root, files, exemplars) {
+  const errors = [];
+  if (exemplars.length > MAX_EXEMPLARS) errors.push(`at most ${MAX_EXEMPLARS} exemplars, found ${exemplars.length}`);
+  const fileSet = new Set(files);
+  exemplars.forEach((item, i) => {
+    if (!item || typeof item !== "object" || Array.isArray(item)) {
+      errors.push(`exemplars[${i}] needs a path`);
+      return;
+    }
+    const ex = item;
+    if (typeof ex.path !== "string") {
+      errors.push(`exemplars[${i}] needs a path`);
+      return;
+    }
+    for (const key of Object.keys(ex)) {
+      if (!EXEMPLAR_KEYS.includes(key)) errors.push(`exemplars[${i}]: unknown key "${key}"`);
+    }
+    if (!fileSet.has(ex.path)) {
+      errors.push(`exemplar path doesn't exist: ${ex.path}`);
+      return;
+    }
+    if (ex.symbol === void 0) return;
+    if (typeof ex.symbol !== "string" || ex.symbol === "") {
+      errors.push(`exemplars[${i}].symbol must be a non-empty string`);
+      return;
+    }
+    const text = readTextFile(join8(root, ex.path));
+    if (text === null || !hasWholeWord(text, ex.symbol)) {
+      errors.push(`exemplar symbol ${ex.symbol} not found in ${ex.path}`);
+    }
+  });
+  return errors;
+}
+
+// src/records/repository.ts
+function isoDate(d) {
+  const pad = (n) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+}
+function titleFromSlug(slug) {
+  const words = slug.replace(/-/g, " ");
+  return words.charAt(0).toUpperCase() + words.slice(1);
+}
+var GUIDANCE = {
+  accepted: {
+    Context: "The forces at play: what problem made a decision necessary.",
+    Decision: "One or two sentences, stated so they can be applied. The first sentence is the summary line.",
+    Why: "The reasons. Each rejected alternative gets one line.",
+    Consequences: "What becomes easier, what becomes harder, what follows from this.",
+    Reuse: "What a fresh session would otherwise build from scratch, and what to use instead."
+  },
+  undecided: {
+    Context: "The open problem, in one or two sentences. The first sentence is the summary line.",
+    Options: "Each option with its cost, one short paragraph or a few bullets each.",
+    "Current state": "Which option the code follows today, as one bullet per option, each naming the files that follow it."
+  }
+};
+var guidance = (text) => `
+<!-- ${text} -->
+
+`;
+var templateBody = (sections) => Object.entries(sections).map(([name, text]) => `## ${name}
+${guidance(text)}`).join("");
+function template(slug, { status: recStatus, today }) {
+  const fm = [
+    `status: ${recStatus}`,
+    `date: ${isoDate(today)}`,
+    "tags: []",
+    "scope: []",
+    "exemplars: []"
+  ];
+  if (recStatus === "accepted") fm.push("supersedes: []", "superseded-by: null");
+  const body = templateBody(GUIDANCE[recStatus]).trimEnd() + "\n";
+  return `---
+${fm.join("\n")}
+---
+
+# ${titleFromSlug(slug)}
+
+${body}`;
+}
+function setValue(doc, key, value) {
+  const node = doc.get(key, true);
+  if ((0, import_yaml5.isScalar)(node)) node.value = value;
+  else doc.set(key, value);
+}
+function setList(doc, key, values, flow) {
+  const fresh = doc.createNode(values);
+  if ((0, import_yaml5.isSeq)(fresh)) {
+    fresh.flow = flow;
+    for (const item of fresh.items) if ((0, import_yaml5.isMap)(item)) item.flow = true;
+  }
+  const existing = doc.get(key, true);
+  if ((0, import_yaml5.isSeq)(existing) && (0, import_yaml5.isSeq)(fresh)) {
+    existing.items = fresh.items;
+    existing.flow = flow;
+  } else {
+    doc.set(key, fresh);
+  }
+}
+function parseExemplar(root, cwd, spec) {
+  const hash = spec.indexOf("#");
+  const rawPath = hash < 0 ? spec : spec.slice(0, hash);
+  const symbol = hash < 0 ? void 0 : spec.slice(hash + 1);
+  const abs = resolvePath(cwd, rawPath);
+  const resolved = resolveRealPath(abs) ?? abs;
+  const rel = relative3(root, resolved);
+  if (rel === "" || !isWithinRoot(rel)) throw new CliError(`${rawPath} is outside the repo`, 2);
+  const path = toPosix(rel);
+  return symbol === void 0 ? { path } : { path, symbol };
+}
+var RecordRepository = class {
+  root;
+  constructor(root) {
+    this.root = root;
+  }
+  recordFiles() {
+    const dir = join9(this.root, recordDir(this.root));
+    if (!existsSync6(dir)) return [];
+    return readdirSync2(dir).filter((name) => name.endsWith(".md") && name !== "README.md").sort();
+  }
+  loadAll() {
+    const dir = recordDir(this.root);
+    return this.recordFiles().map((name) => {
+      const file = `${dir}/${name}`;
+      return AdrRecord.parse(name.slice(0, -3), file, readFileSync5(join9(this.root, file), "utf8"));
     });
   }
-  return { items, silentShownKeys };
-}
-
-// src/hooks/briefing.mjs
-function computeBriefingItems(root, rels, shownSet, opts = {}) {
-  const { includeRules = true, nativeRuleDirs = [], isShell = false } = opts;
-  const items = [];
-  const silentShownKeys = [];
-  if (rels.length > 0) {
-    const { applicable, stale } = applicableTo(root, loadRecords(root), rels);
-    for (const { record, reasons } of applicable) {
-      const key = seen(root, record.slug);
-      if (shownSet.has(key)) continue;
-      items.push({
-        key,
-        kind: "adr",
-        root,
-        line: `  ${formatLine(record)}  (${record.file}; ${reasons.join("; ")})`,
-        status: status(record),
-        file: record.file
-      });
-    }
-    for (const { marker, record } of stale) {
-      const key = seen(root, `stale:${marker.file}:${marker.slug}`);
-      if (shownSet.has(key)) continue;
-      items.push({
-        key,
-        kind: "stale",
-        root,
-        line: `  stale marker ${marker.file}:${marker.line} names ${marker.slug} (${formatStaleTarget(record)}); migrate it while you're here`
-      });
-    }
-    if (includeRules) {
-      const matched = matchScopedRules(root, rels, {
-        shown: shownSet,
-        nativeRuleDirs: isShell ? [] : nativeRuleDirs
-      });
-      items.push(...matched.items);
-      silentShownKeys.push(...matched.silentShownKeys);
-    }
+  find(slug) {
+    const name = `${slug}.md`;
+    if (!this.recordFiles().includes(name)) return void 0;
+    const file = `${recordDir(this.root)}/${name}`;
+    return AdrRecord.parse(slug, file, readFileSync5(join9(this.root, file), "utf8"));
   }
-  return { items, silentShownKeys };
-}
-function renderItems(items, ctx, opts = {}) {
-  const adrItems = items.filter((i) => i.kind === "adr");
-  const staleItems = items.filter((i) => i.kind === "stale");
-  const ruleItems = items.filter((i) => i.kind === "rule");
-  if (adrItems.length === 0 && staleItems.length === 0 && ruleItems.length === 0) return null;
-  const out = [];
-  if (adrItems.length > 0 || staleItems.length > 0) {
-    if (opts.mode === "edit") {
-      out.push(
-        `Edit paused once: read the records that apply to ${opts.rel || "this file"} (full record: read the file path shown or run \`${ctx.cliCmd} show <slug>\`), then send the edit again, changed if it needs to be. These won't pause an edit again this session (\`${ctx.cliCmd} for <path>\` lists them).`
-      );
+  /** Writes a record's edited frontmatter back while leaving prose untouched. */
+  writeFrontmatter(record) {
+    writeFileSync3(join9(this.root, record.file), record.serializeFrontmatter());
+  }
+  /** Writes a record whose sections were edited. */
+  write(record) {
+    writeFileSync3(join9(this.root, record.file), record.serialize());
+  }
+  assertSupersedable(slug) {
+    const record = this.find(slug);
+    if (!record) throw new CliError(`no record named ${slug}`, 1);
+    if (record.status !== "accepted") {
+      throw new CliError(`${slug} is ${record.status}; only an accepted record can be superseded`, 1);
+    }
+    return record;
+  }
+  requireRecord(slug, preloaded) {
+    const record = preloaded ?? this.find(slug);
+    if (!record) throw new CliError(`no record named ${slug}`, 1);
+    if (!record.doc || record.doc.errors.length > 0) {
+      throw new CliError(`fix the frontmatter of ${record.file} first`, 1);
+    }
+    return { record, doc: record.doc };
+  }
+  create(slug, opts = {}) {
+    const recordStatus = opts.status ?? "accepted";
+    if (recordStatus !== "accepted" && recordStatus !== "undecided") {
+      throw new CliError("--status for a new record is accepted or undecided", 2);
+    }
+    if (opts.supersedes && recordStatus !== "accepted") {
+      throw new CliError("only an accepted record can supersede another", 2);
+    }
+    if (!SLUG_RE.test(slug)) throw new CliError(`"${slug}" is not a valid slug (lowercase words joined by -)`, 1);
+    const file = `${recordDir(this.root)}/${slug}.md`;
+    if (existsSync6(join9(this.root, file))) throw new CliError(`${file} already exists`, 1);
+    if (opts.supersedes) this.assertSupersedable(opts.supersedes);
+    mkdirSync3(dirname3(join9(this.root, file)), { recursive: true });
+    writeFileSync3(join9(this.root, file), template(slug, { status: recordStatus, today: opts.today ?? /* @__PURE__ */ new Date() }));
+    if (opts.supersedes) this.supersede(opts.supersedes, slug);
+    return file;
+  }
+  /**
+   * Sets tags, scope, and exemplars on a record. Returns `{ fields, warnings }`.
+   * Unknown tags and invalid pointers still fail hard; a valid tag whose keywords don't appear in the prose
+   * emits a warning instead of blocking `set --tags`.
+   */
+  setFields(cwd, slug, opts) {
+    const { exemplar, scope } = opts;
+    const clearExemplars = opts.noExemplars === true;
+    if (opts.tags === void 0 && scope === void 0 && exemplar === void 0 && !clearExemplars) {
+      throw new CliError("set needs --tags, --scope, --exemplar or --no-exemplars", 2);
+    }
+    if (exemplar !== void 0 && clearExemplars) throw new CliError("--exemplar and --no-exemplars conflict", 2);
+    const { record, doc } = this.requireRecord(slug, opts.record);
+    let files;
+    const repoFiles = () => files ??= listFiles(this.root);
+    const errors = [];
+    const warnings = [];
+    const fields = [];
+    if (opts.tags !== void 0) {
+      const tags = [
+        ...new Set(
+          opts.tags.split(",").map((t) => t.trim()).filter(Boolean)
+        )
+      ];
+      if (tags.length > MAX_TAGS) errors.push(`takes at most ${MAX_TAGS} tags, got ${tags.length}`);
+      const vocab = opts.vocab ?? Vocabulary.load(this.root);
+      try {
+        vocab.assertKnown(tags);
+        const matched = new Set(vocab.suggest(record, [], Infinity).map((s) => s.tag));
+        for (const t of tags.filter((tag) => !matched.has(tag))) {
+          warnings.push(
+            `tag "${t}": none of its words appear in the record; if it fits, consider adding a word the record uses: chochin tags edit ${t} --add <word>`
+          );
+        }
+      } catch (e) {
+        if (!(e instanceof CliError)) throw e;
+        errors.push(e.message);
+      }
+      fields.push("tags");
+      setList(doc, "tags", tags, true);
+    }
+    if (scope !== void 0) {
+      errors.push(...scopeErrors(repoFiles(), scope));
+      fields.push("scope");
+      setList(doc, "scope", scope, false);
+    }
+    if (exemplar !== void 0 || clearExemplars) {
+      const exemplars = (exemplar ?? []).map((spec) => parseExemplar(this.root, cwd, spec));
+      errors.push(...exemplarErrors(this.root, exemplars.length > 0 ? repoFiles() : [], exemplars));
+      fields.push("exemplars");
+      setList(doc, "exemplars", exemplars, clearExemplars);
+    }
+    if (errors.length > 0) throw new CliError(errors.join("\n"), 1);
+    this.writeFrontmatter(record);
+    return { fields, warnings };
+  }
+  supersede(oldSlug, newSlug) {
+    if (oldSlug === newSlug) throw new CliError("a record can't supersede itself", 2);
+    const older = this.assertSupersedable(oldSlug);
+    const newer = this.find(newSlug);
+    if (!newer) throw new CliError(`no record named ${newSlug}`, 1);
+    if (newer.status !== "accepted") {
+      throw new CliError(`${newSlug} is ${newer.status}; the superseding record must be accepted`, 1);
+    }
+    if (!older.doc || older.doc.errors.length > 0 || !newer.doc || newer.doc.errors.length > 0) {
+      throw new CliError("both records need valid frontmatter; run chochin lint", 1);
+    }
+    setValue(older.doc, "status", "superseded");
+    setValue(older.doc, "superseded-by", newSlug);
+    const list2 = newer.doc.get("supersedes", true);
+    if ((0, import_yaml5.isSeq)(list2)) {
+      if (!list2.items.some((item) => (0, import_yaml5.isScalar)(item) && item.value === oldSlug)) list2.add(oldSlug);
     } else {
-      out.push(
-        `Records that apply to what you just read (each is told once; full record: read the file path shown or run \`${ctx.cliCmd} show <slug>\`; \`${ctx.cliCmd} for <path>\` lists them again):`
-      );
+      newer.doc.set("supersedes", newer.doc.createNode([oldSlug], { flow: true }));
     }
-    for (const item of adrItems) if (item.line) out.push(item.line);
-    for (const item of staleItems) if (item.line) out.push(item.line);
-    if (adrItems.some((i) => i.status === "accepted")) {
-      out.push(
-        `Follow the accepted records. If the change would contradict one, stop and ask; changing it means superseding it (${ctx.skillName} skill).`
-      );
-    }
-    if (adrItems.some((i) => i.status === "undecided")) {
-      out.push(
-        `An undecided record is an open question. A change that builds one of its options settles it, even when the request names only the outcome: stop before writing code and ask. Deciding it is \`${ctx.cliCmd} resolve\` (${ctx.skillName} skill).`
-      );
-    }
+    this.writeFrontmatter(older);
+    this.writeFrontmatter(newer);
   }
-  if (ruleItems.length > 0) {
-    out.push("Rules that apply to what you just read (each is told once):");
-    for (const item of ruleItems) {
-      out.push(`--- ${item.file ?? ""}`, item.body ?? "");
-    }
+  resolve(slug, opts = {}) {
+    const { record, doc } = this.requireRecord(slug);
+    if (record.status !== "undecided") throw new CliError(`${slug} is ${record.status}, not undecided`, 1);
+    setValue(doc, "status", "accepted");
+    setValue(doc, "date", isoDate(opts.today ?? /* @__PURE__ */ new Date()));
+    if (!doc.has("supersedes")) doc.set("supersedes", doc.createNode([], { flow: true }));
+    if (!doc.has("superseded-by")) doc.set("superseded-by", null);
+    const context = record.section("Context");
+    const options = record.section("Options");
+    const interim = record.section("Current state");
+    const others = record.sections.filter((s) => !["Context", "Options", "Current state"].includes(s.name));
+    const { Context, ...rest } = GUIDANCE.accepted;
+    const considered = [
+      options ? options.body.trim() : "",
+      interim ? `### Interim state before the decision
+
+${interim.body.trim()}` : ""
+    ].filter(Boolean);
+    record.sections = [
+      { name: "Context", body: context ? context.body : guidance(Context) },
+      ...Object.entries(rest).map(([name, text]) => ({ name, body: guidance(text) })),
+      ...considered.length > 0 ? [{ name: "Options considered", body: `
+${considered.join("\n\n")}
+
+` }] : [],
+      ...others
+    ];
+    this.write(record);
   }
-  return out.join("\n");
+  deprecate(slug, opts = {}) {
+    const reason = opts.reason?.trim();
+    if (!reason) throw new CliError("deprecate needs --reason", 2);
+    const { record, doc } = this.requireRecord(slug);
+    const current = record.status;
+    if (current !== "accepted" && current !== "undecided") {
+      throw new CliError(`${slug} is ${current}; only an accepted or undecided record can be deprecated`, 1);
+    }
+    setValue(doc, "status", "deprecated");
+    const last = record.sections[record.sections.length - 1];
+    if (last) last.body = last.body.trimEnd() + "\n\n";
+    record.sections.push({ name: "Deprecated", body: `
+${isoDate(opts.today ?? /* @__PURE__ */ new Date())}: ${reason}
+` });
+    this.write(record);
+  }
+  /** Retags every record from `from` to `into` and folds `from`'s keywords + name into `into`. */
+  mergeTag(from, into) {
+    if (from === into) throw new CliError("a tag can't be merged into itself", 2);
+    if (!SLUG_RE.test(into)) throw new CliError(`"${into}" is not a valid tag (lowercase words joined by -)`, 1);
+    const vocab = Vocabulary.load(this.root);
+    if (!vocab.has(from)) throw new CliError(vocab.unknownTagMessage(from), 1);
+    const records = this.loadAll().filter((r) => r.tags.includes(from));
+    const broken = records.filter((r) => !r.doc || r.doc.errors.length > 0);
+    if (broken.length > 0) {
+      throw new CliError(`fix the frontmatter of ${broken.map((r) => r.file).join(", ")} first`, 1);
+    }
+    vocab.assertWritable();
+    for (const r of records) {
+      if (!r.doc) continue;
+      const seq = r.doc.get("tags", true);
+      if (!(0, import_yaml5.isSeq)(seq)) continue;
+      let hasInto = seq.items.some((item) => (0, import_yaml5.isScalar)(item) && item.value === into);
+      seq.items = seq.items.flatMap((item) => {
+        if (!((0, import_yaml5.isScalar)(item) && item.value === from)) return [item];
+        if (hasInto) return [];
+        hasInto = true;
+        item.value = into;
+        return [item];
+      });
+      this.writeFrontmatter(r);
+    }
+    const { renamed } = vocab.mergeEntry(from, into);
+    return { retagged: records.length, renamed };
+  }
+  /** Removes a tag from the vocabulary once no record references it. */
+  removeTag(name) {
+    const vocab = Vocabulary.load(this.root);
+    if (!vocab.has(name)) throw new CliError(vocab.unknownTagMessage(name), 1);
+    const users = this.loadAll().filter((r) => r.tags.includes(name));
+    if (users.length > 0) {
+      throw new CliError(`tag ${name} is used by ${users.map((r) => r.slug).join(", ")}; use tags merge instead`, 1);
+    }
+    vocab.removeEntry(name);
+  }
+};
+
+// src/records/lint.ts
+var ACCEPTED_SECTIONS = ["Context", "Decision", "Why", "Consequences", "Reuse"];
+var UNDECIDED_SECTIONS = ["Context", "Options", "Current state"];
+function requiredSectionSets(r) {
+  const s = r.status;
+  if (s === "undecided") return [UNDECIDED_SECTIONS];
+  if (s === "deprecated") return [ACCEPTED_SECTIONS, UNDECIDED_SECTIONS];
+  return [ACCEPTED_SECTIONS];
 }
-function enqueue(state, items, silentShownKeys = []) {
-  const shown = new Set(state.shown);
-  for (const key of silentShownKeys) shown.add(key);
-  state.shown = [...shown];
-  const queuedKeys = /* @__PURE__ */ new Set();
-  for (const existing of state.pending) {
-    queuedKeys.add(existing.key);
-    if (existing.realpathKey) queuedKeys.add(existing.realpathKey);
+var isStringList = (v) => Array.isArray(v) && v.every((x) => typeof x === "string");
+function isIsoDate(v) {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(v)) return false;
+  const d = /* @__PURE__ */ new Date(`${v}T00:00:00Z`);
+  return !Number.isNaN(d.getTime()) && d.toISOString().startsWith(v);
+}
+function lintFrontmatter(r, error) {
+  if (r.frontmatterRaw === null || !r.doc) {
+    error("missing frontmatter (--- \u2026 --- at the top of the file)");
+    return false;
   }
-  for (const item of items) {
-    if (shown.has(item.key) || item.realpathKey && shown.has(item.realpathKey)) continue;
-    if (queuedKeys.has(item.key) || item.realpathKey && queuedKeys.has(item.realpathKey)) continue;
-    state.pending.push(item);
-    queuedKeys.add(item.key);
-    if (item.realpathKey) queuedKeys.add(item.realpathKey);
+  if (r.doc.errors.length > 0) {
+    for (const e of r.doc.errors) error(`frontmatter: ${e.message.split("\n")[0]}`);
+    return false;
+  }
+  const raw = r.doc.toJS();
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
+    error("frontmatter must be a YAML mapping");
+    return false;
+  }
+  const fm = raw;
+  for (const key of Object.keys(fm)) {
+    if (!FRONTMATTER_KEYS.includes(key)) error(`unknown frontmatter key "${key}"`);
+  }
+  if (!isRecordStatus(fm.status)) {
+    error(`status must be one of: ${STATUSES.join(", ")}`);
+  }
+  if (typeof fm.date !== "string" || !isIsoDate(fm.date)) error("date must be an ISO date (YYYY-MM-DD)");
+  if (!isStringList(fm.tags)) error("tags must be a list");
+  for (const key of ["scope", "supersedes"]) {
+    if (key in fm && !isStringList(fm[key])) error(`${key} must be a list of strings`);
+  }
+  if ("exemplars" in fm && !Array.isArray(fm.exemplars)) error("exemplars must be a list");
+  if ("superseded-by" in fm && fm["superseded-by"] !== null && typeof fm["superseded-by"] !== "string") {
+    error("superseded-by must be a slug or null");
+  }
+  return true;
+}
+function lintSections(r, error) {
+  if (r.titles.length !== 1) error(`expected exactly one "# Title" line, found ${r.titles.length}`);
+  const names = r.sections.map((s) => s.name);
+  const sets = requiredSectionSets(r);
+  const fits = sets.find((req2) => req2.every((n, i) => names[i] === n));
+  if (fits) {
+    for (const n of fits) {
+      const s = r.section(n);
+      if (s && sectionContent(s.body) === "") error(`## ${n} is empty`);
+    }
+    return;
+  }
+  const req = sets.find((set) => set.every((n) => names.includes(n))) ?? sets[0];
+  const missing = req.filter((n) => !names.includes(n));
+  if (missing.length > 0) error(`missing section(s): ${missing.map((n) => `## ${n}`).join(", ")}`);
+  else error(`sections out of order; the first ones must be: ${req.join(", ")}`);
+}
+function lintLinks(r, bySlug, error) {
+  const s = r.status;
+  const next = r.fm["superseded-by"] ?? null;
+  const prev = isStringList(r.fm.supersedes) ? r.fm.supersedes : [];
+  if (s === "undecided" && (next !== null || prev.length > 0)) {
+    error("an undecided record neither supersedes nor is superseded");
+    return;
+  }
+  if (s === "superseded" && next === null) error("status superseded needs superseded-by");
+  if (s !== "superseded" && next !== null) error(`superseded-by is set but status is ${s}`);
+  if (typeof next === "string") {
+    const target = bySlug.get(next);
+    if (!target) error(`superseded-by names no record: ${next}`);
+    else if (!(isStringList(target.fm.supersedes) && target.fm.supersedes.includes(r.slug))) {
+      error(`superseded-by ${next}, but ${next} doesn't list ${r.slug} in supersedes`);
+    }
+  }
+  for (const old of prev) {
+    const target = bySlug.get(old);
+    if (!target) error(`supersedes names no record: ${old}`);
+    else if (target.fm["superseded-by"] !== r.slug) {
+      error(`supersedes ${old}, but ${old} isn't superseded-by ${r.slug}`);
+    }
   }
 }
-function flush(state, ctx) {
-  if (state.pending.length === 0) return null;
-  const shown = new Set(state.shown);
-  const surviving = [];
-  for (const item of state.pending) {
-    if (shown.has(item.key) || item.realpathKey && shown.has(item.realpathKey)) continue;
-    shown.add(item.key);
-    if (item.realpathKey) shown.add(item.realpathKey);
-    surviving.push(item);
+function lintPointers(root, r, files, error) {
+  if (r.status === "superseded" || r.status === "deprecated") return;
+  const scope = isStringList(r.fm.scope) ? r.fm.scope : [];
+  if (r.status !== "undecided" && scope.length === 0) error("scope must list at least one glob");
+  scopeErrors(files, scope).forEach(error);
+  exemplarErrors(root, files, Array.isArray(r.fm.exemplars) ? r.fm.exemplars : []).forEach(error);
+}
+function lintAgainstBase(root, ref, bySlug, error, warn) {
+  const base = mergeBase(root, ref);
+  const dir = recordDir(root);
+  const baseFiles = filesAt(root, base, dir).filter((f) => f.endsWith(".md") && f !== `${dir}/README.md`);
+  for (const file of baseFiles) {
+    const slug = file.slice(dir.length + 1, -3);
+    const current = bySlug.get(slug);
+    if (!current) {
+      error(file, `record was deleted or renamed since ${ref}; slugs are permanent, supersede or deprecate instead`);
+      continue;
+    }
+    const old = AdrRecord.parse(slug, file, showAt(root, base, file));
+    if (old.status !== "accepted") continue;
+    const before = sectionContent(old.section("Decision")?.body ?? "");
+    const after = sectionContent(current.section("Decision")?.body ?? "");
+    if (before !== after) {
+      warn(file, `## Decision changed on a record accepted at ${ref}; supersede it unless this is a wording fix`);
+    }
   }
-  state.shown = [...shown];
-  state.pending = [];
-  return surviving.length > 0 ? renderItems(surviving, ctx) : null;
+}
+function lint(root, opts = {}) {
+  const errors = [];
+  const warnings = [];
+  const error = (where, message) => {
+    errors.push({ where, message });
+  };
+  const warn = (where, message) => {
+    warnings.push({ where, message });
+  };
+  const cfg = readConfig(root);
+  if (cfg.errors.length > 0) {
+    for (const message of cfg.errors) error(CONFIG_FILE, message);
+    return { errors, warnings, records: 0 };
+  }
+  const vocab = Vocabulary.load(root);
+  for (const message of vocab.errors) error(vocab.file, message);
+  const records = new RecordRepository(root).loadAll();
+  const bySlug = new Map(records.map((r) => [r.slug, r]));
+  const files = listFiles(root);
+  for (const r of records) {
+    const e = (m) => error(r.file, m);
+    if (!SLUG_RE.test(r.slug)) e(`filename "${r.slug}" is not a valid slug (lowercase words joined by -)`);
+    const usable = lintFrontmatter(r, e);
+    if (usable) {
+      const own = r.tags;
+      if (own.length < 1 || own.length > MAX_TAGS) e(`needs 1\u2013${MAX_TAGS} tags, has ${own.length}`);
+      for (const t of own) if (!vocab.has(t)) e(vocab.unknownTagMessage(t));
+      lintLinks(r, bySlug, e);
+      lintPointers(root, r, files, e);
+    }
+    lintSections(r, e);
+  }
+  for (const m of scanAllMarkers(root)) {
+    const where = `${m.file}:${m.line}`;
+    const record = bySlug.get(m.slug);
+    if (!record) error(where, `marker names no record: ${m.slug}`);
+    else if (record.status === "superseded" || record.status === "deprecated") {
+      const next = record.supersededBy;
+      warn(where, `marker names ${record.status} record ${m.slug}${next ? `; migrate to ${next}` : ""}`);
+    }
+  }
+  const usage = tagUsage(records);
+  for (const name of vocab.tags.keys()) {
+    if (!usage.has(name)) warn(vocab.file, `tag ${name} is used by no record`);
+  }
+  if (opts.base) lintAgainstBase(root, opts.base, bySlug, error, warn);
+  return { errors, warnings, records: records.length };
 }
 
-// src/hooks/shell.mjs
+// src/hooks/checks/lint.ts
+var LintStopCheck = class {
+  id = "lint";
+  prepare({ root, where, ctx }) {
+    const { errors } = lint(root);
+    if (errors.length === 0) return null;
+    return {
+      flagKeys: [],
+      format() {
+        return [
+          `${ctx.cliCmd} lint found ${errors.length} error(s)${where}. Fix them before finishing; broken scope or exemplars are fixed with ${ctx.cliCmd} set, never by hand (${ctx.skillName} skill):`,
+          ...errors.map((f) => `  ${f.where}: ${f.message}`)
+        ];
+      }
+    };
+  }
+};
+
+// src/hooks/shell.ts
 import { statSync as statSync5 } from "node:fs";
-import { resolve as resolve2 } from "node:path";
+import { resolve as resolve3 } from "node:path";
 var SLUG_SUBCOMMANDS = /* @__PURE__ */ new Set(["show", "set", "resolve", "supersede", "deprecate", "refs", "new"]);
 var VALUE_FLAGS = /* @__PURE__ */ new Set(["-C", "--status", "--supersedes", "--tags", "--scope", "--exemplar", "--reason"]);
 var NODE_RUNNERS = /* @__PURE__ */ new Set(["node", "node.exe"]);
@@ -10892,10 +11199,9 @@ function tokenizeShell(command) {
   const consumeHeredocs = (pos) => {
     let idx = pos;
     while (pendingHeredocs.length > 0 && idx < command.length) {
-      const { delim, stripTabs } = (
-        /** @type {{ delim: string, stripTabs: boolean }} */
-        pendingHeredocs.shift()
-      );
+      const nextHeredoc = pendingHeredocs.shift();
+      if (!nextHeredoc) break;
+      const { delim, stripTabs } = nextHeredoc;
       while (idx < command.length) {
         const nl = command.indexOf("\n", idx);
         const lineEnd = nl === -1 ? command.length : nl;
@@ -10941,6 +11247,10 @@ function tokenizeShell(command) {
     }
     if (ch === " " || ch === "	" || ch === "\r") {
       flushToken();
+      continue;
+    }
+    if (!hasToken && ch === "#") {
+      while (i + 1 < command.length && command[i + 1] !== "\n") i++;
       continue;
     }
     if (ch === "\n") {
@@ -11045,7 +11355,9 @@ function chochinArgStart(tokens, start) {
   if (NODE_RUNNERS.has(base)) {
     let i = start + 1;
     while (i < tokens.length && tokens[i].startsWith("-")) {
-      if (["-r", "--require", "-e", "--eval", "-p", "--print", "--import", "--loader", "--conditions", "-C"].includes(tokens[i])) {
+      if (["-r", "--require", "-e", "--eval", "-p", "--print", "--import", "--loader", "--conditions", "-C"].includes(
+        tokens[i]
+      )) {
         i += 2;
       } else {
         i++;
@@ -11084,7 +11396,7 @@ function extractChochinSlugs(args, base) {
   while (i < args.length) {
     const tok = args[i];
     if (tok === "-C" && i + 1 < args.length) {
-      targetDir = resolve2(targetDir, args[i + 1]);
+      targetDir = resolve3(targetDir, args[i + 1]);
       i += 2;
       continue;
     }
@@ -11107,7 +11419,7 @@ function extractChochinSlugs(args, base) {
         continue;
       }
       if (tok === "-C" && i + 1 < args.length) {
-        targetDir = resolve2(targetDir, args[i + 1]);
+        targetDir = resolve3(targetDir, args[i + 1]);
         i++;
         continue;
       }
@@ -11134,8 +11446,8 @@ function parseShellCommand(command, cwd, opts = {}) {
       continue;
     }
     if (node.type === "pop") {
-      if (baseStack.length > 0) base = /** @type {string} */
-      baseStack.pop();
+      const popped = baseStack.pop();
+      if (popped !== void 0) base = popped;
       continue;
     }
     const { tokens, redirectOutIndices } = node;
@@ -11159,7 +11471,7 @@ function parseShellCommand(command, cwd, opts = {}) {
         break;
       }
       if (target && !target.startsWith("~")) {
-        const abs = resolve2(base, target);
+        const abs = resolve3(base, target);
         try {
           if (statSync5(abs).isDirectory()) base = abs;
         } catch {
@@ -11184,7 +11496,7 @@ function parseShellCommand(command, cwd, opts = {}) {
       if (redirectOutIndices.has(i)) continue;
       const tok = tokens[i];
       if (!tok || tok.startsWith("-") || isChochinExecutable(tok)) continue;
-      const abs = resolve2(base, tok);
+      const abs = resolve3(base, tok);
       try {
         if (statSync5(abs).isFile() && !seenFiles.has(abs)) {
           seenFiles.add(abs);
@@ -11199,13 +11511,459 @@ function parseShellCommand(command, cwd, opts = {}) {
   return { files, knownSlugsByRoot };
 }
 
-// src/hooks/workspace.mjs
+// src/records/format.ts
+function formatLine(r) {
+  const s = r.summary;
+  return `${r.slug}  [${r.status}]  ${r.title}${s ? ` \u2014 ${s}` : ""}`;
+}
+function formatStaleTarget(record) {
+  const next = record.supersededBy;
+  return record.status === "superseded" && next ? `superseded by ${next}` : record.status;
+}
+function formatMarkdown(changed, { applicable, stale }, linkBase) {
+  const name = (r) => linkBase ? `[${r.title}](${linkBase}${r.file})` : `\`${r.slug}\` ${r.title}`;
+  const inChanged = new Set(changed.map((c) => c.record.slug));
+  const rest = applicable.filter((a) => !inChanged.has(a.record.slug));
+  const lines = [];
+  if (changed.length > 0) {
+    lines.push("**Records this PR adds or changes** \u2014 merging accepts them.", "");
+    for (const { record, change } of changed) {
+      const next = record.supersededBy;
+      const by = change === "superseded" && next ? ` by \`${next}\`` : "";
+      const s = record.summary;
+      lines.push(`- **${change}**${by} \xB7 ${name(record)} \`${record.status}\`${s ? ` \u2014 ${s}` : ""}`);
+    }
+  }
+  if (rest.length > 0) {
+    if (lines.length > 0) lines.push("");
+    lines.push("**Records that apply to the changed files**", "");
+    for (const { record, reasons } of rest) {
+      const open = record.status === "undecided" ? " **Open question \u2014 don't settle it in this PR.**" : "";
+      const s = record.summary;
+      lines.push(`- ${name(record)} \`${record.status}\`${open}${s ? ` \u2014 ${s}` : ""}`);
+      lines.push(
+        `  <sub>matched by ${reasons.map((r) => r.replace(/^(scope|marker) (.*)$/, "$1 `$2`")).join(" \xB7 ")}</sub>`
+      );
+    }
+  }
+  if (stale.length > 0) {
+    if (lines.length > 0) lines.push("");
+    lines.push("**Stale markers** \u2014 their record is superseded or deprecated.", "");
+    for (const { marker, record } of stale) {
+      const next = record.supersededBy;
+      const where = record.status === "superseded" && next ? `superseded by \`${next}\`` : record.status;
+      lines.push(`- \`${marker.file}:${marker.line}\` \u2192 \`${marker.slug}\` (${where})`);
+    }
+  }
+  return lines;
+}
+function formatApplicable({ applicable, stale }) {
+  const lines = [];
+  for (const { record, reasons } of applicable) {
+    lines.push(formatLine(record));
+    for (const reason of reasons) lines.push(`    ${reason}`);
+  }
+  if (stale.length > 0) {
+    if (lines.length > 0) lines.push("");
+    lines.push("Stale markers (their record is superseded or deprecated):");
+    for (const { marker, record } of stale) {
+      lines.push(`  ${marker.file}:${marker.line}  ${marker.slug} (${formatStaleTarget(record)})`);
+    }
+  }
+  if (lines.length === 0) lines.push("No ADRs apply.");
+  return lines;
+}
+
+// src/records/match.ts
+var import_picomatch2 = __toESM(require_picomatch2(), 1);
+import { existsSync as existsSync7 } from "node:fs";
+import { join as join10 } from "node:path";
+
+// src/records/search.ts
+var DEFAULT_STATUSES = ["accepted", "undecided"];
+var STALE_STATUSES = ["superseded", "deprecated"];
+var PRIMARY_SECTIONS = ["Decision", "Context", "Reuse"];
+function parseStatusFilter(value) {
+  if (value === void 0) return DEFAULT_STATUSES;
+  if (value === "all") return STATUSES;
+  const list2 = value.split(",").map((s) => s.trim()).filter(Boolean);
+  const valid = list2.filter(isRecordStatus);
+  if (valid.length !== list2.length || list2.length === 0) {
+    throw new CliError(`--status must be "all" or a comma list of: ${STATUSES.join(", ")}`, 2);
+  }
+  return valid;
+}
+function filterRecords(records, filter) {
+  const statuses = parseStatusFilter(filter.status);
+  const tags = filter.tags ?? [];
+  return records.filter((r) => {
+    if (!statuses.includes(r.status)) return false;
+    if (tags.length === 0) return true;
+    return tags.some((t) => r.tags.includes(t));
+  });
+}
+function newestFirst(a, b) {
+  return b.date.localeCompare(a.date) || a.slug.localeCompare(b.slug);
+}
+function list(records, filter) {
+  return filterRecords(records, filter).sort(newestFirst);
+}
+function search(records, text, filter, vocab) {
+  const terms = tokenizeQuery(text).filter((w) => !GENERIC_WORDS.has(w));
+  if (terms.length === 0) return [];
+  const scored = [];
+  for (const r of filterRecords(records, filter)) {
+    const headRaw = `${r.slug} ${r.title}`;
+    const headLower = headRaw.toLowerCase();
+    const headStems = buildStemSet(headRaw);
+    const primaryRaw = PRIMARY_SECTIONS.map((n) => sectionContent(r.section(n)?.body ?? "")).join("\n");
+    const primaryLower = primaryRaw.toLowerCase();
+    const primaryStems = buildStemSet(primaryRaw);
+    const restRaw = r.sections.filter((s) => !PRIMARY_SECTIONS.includes(s.name)).map((s) => sectionContent(s.body)).join("\n");
+    const restLower = restRaw.toLowerCase();
+    const restStems = buildStemSet(restRaw);
+    const own = r.tags;
+    let score = 0;
+    const viaTags = [];
+    for (const term of terms) {
+      if (matchesTerm(headLower, headStems, term)) score += 3;
+      if (matchesTerm(restLower, restStems, term)) score += 1;
+      if (matchesTerm(primaryLower, primaryStems, term)) {
+        score += 2;
+        continue;
+      }
+      const via = vocab.tagsForWord(term).filter((t) => own.includes(t));
+      if (via.length === 0) continue;
+      score += 2;
+      for (const t of via) if (!viaTags.includes(t)) viaTags.push(t);
+    }
+    if (score > 0) scored.push({ record: r, score, viaTags });
+  }
+  return scored.sort((a, b) => b.score - a.score || newestFirst(a.record, b.record));
+}
+
+// src/records/match.ts
+function expandPaths(rels, files) {
+  const out = /* @__PURE__ */ new Set();
+  for (const rel of rels) {
+    const under = files.filter((f) => rel === "" || f.startsWith(`${rel}/`));
+    if (under.length > 0) under.forEach((f) => out.add(f));
+    else out.add(rel);
+  }
+  return [...out];
+}
+function applicableTo(root, records, paths) {
+  const bySlug = new Map(records.map((r) => [r.slug, r]));
+  const hits = /* @__PURE__ */ new Map();
+  const add = (record, reason) => {
+    const entry = hits.get(record.slug) ?? { record, reasons: [] };
+    if (!entry.reasons.includes(reason)) entry.reasons.push(reason);
+    hits.set(record.slug, entry);
+  };
+  for (const r of records) {
+    if (!DEFAULT_STATUSES.includes(r.status)) continue;
+    for (const glob of r.scope) {
+      if (glob.trim() === "") continue;
+      try {
+        const isMatch = (0, import_picomatch2.default)(glob, { dot: true });
+        if (paths.some((p) => isMatch(p))) add(r, `scope ${glob}`);
+      } catch {
+      }
+    }
+  }
+  const stale = [];
+  const existing = paths.filter((p) => existsSync7(join10(root, p)));
+  for (const marker of scanMarkers(root, existing)) {
+    const record = bySlug.get(marker.slug);
+    if (!record) continue;
+    if (STALE_STATUSES.includes(record.status)) stale.push({ marker, record });
+    else if (DEFAULT_STATUSES.includes(record.status)) {
+      add(record, `marker ${marker.file}:${marker.line}`);
+    }
+  }
+  const applicable = [...hits.values()].sort((a, b) => newestFirst(a.record, b.record));
+  return { applicable, stale };
+}
+function applicableToDiff(root, records, ref) {
+  return applicableTo(root, records, changedFiles(root, ref));
+}
+function changedRecords(root, records, ref) {
+  const base = mergeBase(root, ref);
+  const atBase = new Set(filesAt(root, base, recordDir(root)));
+  const changed = new Set(changedFiles(root, ref));
+  const out = [];
+  for (const record of records.filter((r) => changed.has(r.file))) {
+    if (!atBase.has(record.file)) {
+      out.push({ record, change: "added" });
+      continue;
+    }
+    const before = AdrRecord.parse(record.slug, record.file, showAt(root, base, record.file)).status;
+    const after = record.status;
+    let change = "edited";
+    if (before !== after && (after === "superseded" || after === "deprecated")) change = after;
+    else if (before === "undecided" && after === "accepted") change = "resolved";
+    out.push({ record, change });
+  }
+  return out;
+}
+function refs(root, slug) {
+  if (!new RecordRepository(root).find(slug)) throw new CliError(`no record named ${slug}`, 1);
+  return scanAllMarkers(root).filter((m) => m.slug === slug);
+}
+
+// src/hooks/sources/adr.ts
+var AdrBriefingSource = class {
+  id = "adr";
+  appliesOn = ["read", "edit"];
+  collect(input) {
+    if (input.adrFiles.length === 0) return { items: [], silentShownKeys: [] };
+    const records = new RecordRepository(input.root).loadAll();
+    const { applicable, stale } = applicableTo(input.root, records, input.adrFiles);
+    const items = [];
+    for (const { record, reasons } of applicable) {
+      const key = seen(input.root, record.slug);
+      if (input.shown.has(key)) continue;
+      items.push({
+        sourceId: this.id,
+        keys: [key],
+        data: {
+          entry: "adr",
+          line: `  ${formatLine(record)}  (${record.file}; ${reasons.join("; ")})`,
+          status: record.status
+        }
+      });
+    }
+    for (const { marker, record } of stale) {
+      const key = seen(input.root, `stale:${marker.file}:${marker.slug}`);
+      if (input.shown.has(key)) continue;
+      items.push({
+        sourceId: this.id,
+        keys: [key],
+        data: {
+          entry: "stale",
+          line: `  stale marker ${marker.file}:${marker.line} names ${marker.slug} (${formatStaleTarget(record)}); migrate it while you're here`
+        }
+      });
+    }
+    return { items, silentShownKeys: [] };
+  }
+  render(items, ctx, opts = {}) {
+    const adrItems = [];
+    const staleLines = [];
+    for (const item of items) {
+      const line = typeof item.data.line === "string" ? item.data.line : null;
+      if (!line) continue;
+      if (item.data.entry === "adr") {
+        adrItems.push({ line, status: typeof item.data.status === "string" ? item.data.status : "unknown" });
+      } else if (item.data.entry === "stale") {
+        staleLines.push(line);
+      }
+    }
+    if (adrItems.length === 0 && staleLines.length === 0) return null;
+    const out = [];
+    if (opts.mode === "edit") {
+      out.push(
+        `Edit paused once: read the records that apply to ${opts.rel || "this file"} (full record: read the file path shown or run \`${ctx.cliCmd} show <slug>\`), then send the edit again, changed if it needs to be. These won't pause an edit again this session (\`${ctx.cliCmd} for <path>\` lists them).`
+      );
+    } else {
+      out.push(
+        `Records that apply to what you just read (each is told once; full record: read the file path shown or run \`${ctx.cliCmd} show <slug>\`; \`${ctx.cliCmd} for <path>\` lists them again):`
+      );
+    }
+    for (const item of adrItems) out.push(item.line);
+    for (const line of staleLines) out.push(line);
+    if (adrItems.some((i) => i.status === "accepted")) {
+      out.push(
+        `Follow the accepted records. If the change would contradict one, stop and ask; changing it means superseding it (${ctx.skillName} skill).`
+      );
+    }
+    if (adrItems.some((i) => i.status === "undecided")) {
+      out.push(
+        `An undecided record is an open question. A change that builds one of its options settles it, even when the request names only the outcome: stop before writing code and ask. Deciding it is \`${ctx.cliCmd} resolve\` (${ctx.skillName} skill).`
+      );
+    }
+    return out.join("\n");
+  }
+};
+
+// src/hooks/rules.ts
+var import_picomatch3 = __toESM(require_picomatch2(), 1);
+import { createHash as createHash3 } from "node:crypto";
+import { readdirSync as readdirSync3, realpathSync as realpathSync4 } from "node:fs";
+import { join as join11 } from "node:path";
+var RULES_SOURCE_ID = "rules";
+var CLAUDE_RULES_DIR = ".claude/rules";
+var AGENTS_RULES_DIR = ".agents/rules";
+var RULE_DIRS = [CLAUDE_RULES_DIR, AGENTS_RULES_DIR];
+function splitGlobs(raw) {
+  const parts = [];
+  let depth = 0;
+  let start = 0;
+  for (let i = 0; i < raw.length; i++) {
+    const ch = raw[i];
+    if (ch === "{") depth++;
+    else if (ch === "}" && depth > 0) depth--;
+    else if (ch === "," && depth === 0) {
+      parts.push(raw.slice(start, i));
+      start = i + 1;
+    }
+  }
+  parts.push(raw.slice(start));
+  return parts.map((s) => s.trim()).filter(Boolean);
+}
+function extractGlobs(dir, fm) {
+  if (dir === CLAUDE_RULES_DIR) {
+    const raw = fm.paths;
+    const list2 = Array.isArray(raw) ? raw : typeof raw === "string" ? [raw] : [];
+    return list2.filter((p) => typeof p === "string").map((p) => p.trim()).filter(Boolean);
+  }
+  if (dir === AGENTS_RULES_DIR) {
+    if (fm.trigger !== "glob") return [];
+    const raw = fm.globs;
+    if (typeof raw === "string") return splitGlobs(raw);
+    if (Array.isArray(raw)) {
+      return raw.filter((p) => typeof p === "string").flatMap((p) => splitGlobs(p));
+    }
+    return [];
+  }
+  return [];
+}
+function walkMarkdownFiles(dir, prefix = "") {
+  const out = [];
+  try {
+    for (const entry of readdirSync3(dir, { withFileTypes: true })) {
+      const rel = prefix ? `${prefix}/${entry.name}` : entry.name;
+      if (entry.isDirectory()) {
+        out.push(...walkMarkdownFiles(join11(dir, entry.name), rel));
+      } else if ((entry.isFile() || entry.isSymbolicLink()) && entry.name.endsWith(".md")) {
+        out.push(rel);
+      }
+    }
+  } catch {
+    return out;
+  }
+  return out;
+}
+function loadScopedRules(root) {
+  const rules = [];
+  for (const dir of RULE_DIRS) {
+    const baseDir = join11(root, dir);
+    const files = walkMarkdownFiles(baseDir).sort();
+    for (const file of files) {
+      try {
+        const abs = join11(baseDir, file);
+        const text = readTextFile(abs);
+        if (text === null) continue;
+        const { frontmatterRaw, body: rawBody, doc, data } = parseFrontmatter(text);
+        if (frontmatterRaw === null || !doc || doc.errors.length > 0) continue;
+        const globs = extractGlobs(dir, data);
+        if (globs.length === 0) continue;
+        const body = rawBody.trim();
+        if (!body) continue;
+        const isMatch = (0, import_picomatch3.default)(globs, { dot: true });
+        const bodyHash = createHash3("sha256").update(body).digest("hex").slice(0, 16);
+        const realPath = realpathSync4.native(abs);
+        rules.push({
+          root,
+          dir,
+          path: `${dir}/${file}`,
+          realPath,
+          body,
+          bodyHash,
+          isMatch
+        });
+      } catch {
+      }
+    }
+  }
+  return rules;
+}
+function ruleKey(rule) {
+  return seen(rule.root, `rule:${rule.bodyHash}`);
+}
+function ruleRealpathKey(rule) {
+  return seen(rule.root, `rulepath:${rule.realPath}`);
+}
+function matchesRel(rule, root, rel) {
+  if (rule.isMatch(rel)) return true;
+  if (rule.isMatch(`/${rel}`)) return true;
+  const posixAbs = toPosix(join11(root, rel));
+  return rule.isMatch(posixAbs);
+}
+function matchScopedRules(root, rels, opts = {}) {
+  if (rels.length === 0) return { items: [], silentShownKeys: [] };
+  const seenSet = new Set(opts.shown ?? []);
+  const nativeDirs = new Set(opts.nativeRuleDirs ?? []);
+  const matching = loadScopedRules(root).filter((rule) => rels.some((rel) => matchesRel(rule, root, rel)));
+  const silentShownKeys = [];
+  for (const rule of matching) {
+    if (!nativeDirs.has(rule.dir)) continue;
+    const bk = ruleKey(rule);
+    const pk = ruleRealpathKey(rule);
+    if (!seenSet.has(bk)) {
+      seenSet.add(bk);
+      silentShownKeys.push(bk);
+    }
+    if (!seenSet.has(pk)) {
+      seenSet.add(pk);
+      silentShownKeys.push(pk);
+    }
+  }
+  const items = [];
+  for (const rule of matching) {
+    if (nativeDirs.has(rule.dir)) continue;
+    const bk = ruleKey(rule);
+    const pk = ruleRealpathKey(rule);
+    if (seenSet.has(bk) || seenSet.has(pk)) continue;
+    seenSet.add(bk);
+    seenSet.add(pk);
+    items.push({
+      sourceId: RULES_SOURCE_ID,
+      keys: [bk, pk],
+      data: { file: rule.path, body: rule.body }
+    });
+  }
+  return { items, silentShownKeys };
+}
+
+// src/hooks/sources/rules.ts
+var ScopedRuleBriefingSource = class {
+  id = RULES_SOURCE_ID;
+  appliesOn = ["read"];
+  collect(input) {
+    if (input.files.length === 0) return { items: [], silentShownKeys: [] };
+    const matched = matchScopedRules(input.root, input.files, {
+      shown: input.shown,
+      nativeRuleDirs: input.isShell ? [] : input.ctx.nativeRuleDirs
+    });
+    return {
+      items: matched.items,
+      silentShownKeys: matched.silentShownKeys
+    };
+  }
+  render(items) {
+    const entries = [];
+    for (const item of items) {
+      if (typeof item.data.file === "string" && typeof item.data.body === "string") {
+        entries.push({ file: item.data.file, body: item.data.body });
+      }
+    }
+    if (entries.length === 0) return null;
+    const out = ["Rules that apply to what you just read (each is told once):"];
+    for (const entry of entries) {
+      out.push(`--- ${entry.file}`, entry.body);
+    }
+    return out.join("\n");
+  }
+};
+
+// src/hooks/workspace.ts
 import { existsSync as existsSync8, realpathSync as realpathSync5 } from "node:fs";
-import { join as join12, relative as relative3 } from "node:path";
+import { join as join12, relative as relative4 } from "node:path";
 function isChochinRoot(path) {
   if (!existsSync8(join12(path, CONFIG_FILE))) return false;
   const root = findRoot(path);
-  return root !== null && relative3(realpathSync5.native(path), root) === "";
+  return root !== null && relative4(realpathSync5.native(path), root) === "";
 }
 function canonicalDirs(dirs) {
   const out = [];
@@ -11238,7 +11996,7 @@ function locateRepos(workspaceDirs) {
       const subRoot = realpathSync5.native(path);
       if (seenRoots.has(subRoot)) continue;
       seenRoots.add(subRoot);
-      const rel = toPosix(relative3(dir, path));
+      const rel = toPosix(relative4(dir, path));
       found.push({ root: subRoot, label: dirs.length > 1 ? subRoot : rel, isHome: false });
     }
   }
@@ -11249,234 +12007,326 @@ function locateRepos(workspaceDirs) {
   }));
 }
 
-// src/hooks/lifecycle.mjs
-function onSessionStart({ scope, workspaceDirs, isCompact = false }, ctx) {
-  if (isCompact) clearAgentState(scope.agentKey, ctx.stateDir);
-  const repos = locateRepos(workspaceDirs);
-  if (repos.length === 0) return null;
-  const listed = (labelled) => labelled.map(({ root, label }) => `  ${label}: records in ${readConfig(root).config.records}/`);
-  const inOne = `Before introducing a mechanism in one (a helper, abstraction, cache, retry, pattern or new seam), run \`${ctx.cliCmd} -C <repo> search <what it does>\`: an accepted record means use what it names. Undecided records are open questions (\`${ctx.cliCmd} -C <repo> list --status undecided\`); never treat one as settled in code. Recording, superseding, resolving or deprecating one goes through the ${ctx.skillName} skill.`;
-  if (repos[0].label === null) {
-    const { root } = repos[0];
-    const below = repos.slice(1);
+// src/hooks/engine.ts
+var HookEngine = class {
+  store;
+  sources;
+  stopChecks;
+  constructor(store, sources, stopChecks) {
+    this.store = store;
+    this.sources = sources;
+    this.stopChecks = stopChecks;
+  }
+  /**
+   * SessionStart handler: resets agent state on compaction, locates opted-in repos, and formats orientation.
+   */
+  onSessionStart({ scope, workspaceDirs, isCompact = false }, ctx) {
+    if (isCompact) this.store.clearAgent(scope.agentKey);
+    const repos = locateRepos(workspaceDirs);
+    if (repos.length === 0) return null;
+    const listed = (labelled) => labelled.map(({ root, label }) => `  ${label}: records in ${readConfig(root).config.records}/`);
+    const inOne = `Before introducing a mechanism in one (a helper, abstraction, cache, retry, pattern or new seam), run \`${ctx.cliCmd} -C <repo> search <what it does>\`: an accepted record means use what it names. Undecided records are open questions (\`${ctx.cliCmd} -C <repo> list --status undecided\`); never treat one as settled in code. Recording, superseding, resolving or deprecating one goes through the ${ctx.skillName} skill.`;
+    if (repos[0].label === null) {
+      const { root } = repos[0];
+      const below = repos.slice(1);
+      return [
+        `This repo keeps its architecture decisions as records in ${readConfig(root).config.records}/ (chochin). Applicable records and path-scoped rules are briefed automatically as you read or edit files. Before introducing a mechanism (a helper, abstraction, cache, retry, pattern or new seam), run \`${ctx.cliCmd} search <what it does>\`: an accepted record means use what it names.`,
+        `Undecided records are open questions (\`${ctx.cliCmd} list --status undecided\`); never treat one as settled in code. Recording, superseding, resolving or deprecating one goes through the ${ctx.skillName} skill.`,
+        ...below.length === 0 ? [] : ["The repos below it keep their own records, for their own files (chochin):", ...listed(below), inOne],
+        `Commands that read the records (\`${ctx.cliCmd} help\` lists every command):`,
+        ...readCommands(ctx.cliCmd)
+      ].join("\n");
+    }
     return [
-      `This repo keeps its architecture decisions as records in ${readConfig(root).config.records}/ (chochin). Applicable records and path-scoped rules are briefed automatically as you read or edit files. Before introducing a mechanism (a helper, abstraction, cache, retry, pattern or new seam), run \`${ctx.cliCmd} search <what it does>\`: an accepted record means use what it names.`,
-      `Undecided records are open questions (\`${ctx.cliCmd} list --status undecided\`); never treat one as settled in code. Recording, superseding, resolving or deprecating one goes through the ${ctx.skillName} skill.`,
-      ...below.length === 0 ? [] : ["The repos below it keep their own records, for their own files (chochin):", ...listed(below), inOne],
-      `Commands that read the records (\`${ctx.cliCmd} help\` lists every command):`,
-      ...readCommands(ctx.cliCmd)
+      "These repos keep their architecture decisions as records (chochin). Applicable records and path-scoped rules are briefed automatically as you read or edit files:",
+      ...listed(repos),
+      inOne,
+      `Commands that read the records, run as \`${ctx.cliCmd} -C <repo> <command>\` (\`${ctx.cliCmd} help\` lists every command):`,
+      ...readCommands(`${ctx.cliCmd} -C <repo>`)
     ].join("\n");
   }
-  return [
-    "These repos keep their architecture decisions as records (chochin). Applicable records and path-scoped rules are briefed automatically as you read or edit files:",
-    ...listed(repos),
-    inOne,
-    `Commands that read the records, run as \`${ctx.cliCmd} -C <repo> <command>\` (\`${ctx.cliCmd} help\` lists every command):`,
-    ...readCommands(`${ctx.cliCmd} -C <repo>`)
-  ].join("\n");
-}
-function onPostRead({ scope, files = [], shellCommand, cwd }, ctx) {
-  const baseCwd = cwd || process.cwd();
-  const allFiles = [...files];
-  const knownByRoot = /* @__PURE__ */ new Map();
-  const isShell = typeof shellCommand === "string" && shellCommand.length > 0;
-  if (isShell) {
-    const parsed = parseShellCommand(shellCommand, baseCwd);
-    allFiles.push(...parsed.files);
-    for (const [root, slugs] of parsed.knownSlugsByRoot) {
-      const set = knownByRoot.get(root) ?? /* @__PURE__ */ new Set();
-      slugs.forEach((s) => set.add(s));
-      knownByRoot.set(root, set);
+  /**
+   * PostToolUse (Read / Shell) handler: extracts read files & known slugs, computes fresh briefings
+   * outside the lock, then enqueues (and immediately flushes for inline adapters) inside one short lock.
+   */
+  onPostRead({ scope, files = [], shellCommand, cwd }, ctx) {
+    const baseCwd = cwd || process.cwd();
+    const allFiles = [...files];
+    const knownByRoot = /* @__PURE__ */ new Map();
+    const isShell = typeof shellCommand === "string" && shellCommand.length > 0;
+    if (isShell) {
+      const parsed = parseShellCommand(shellCommand, baseCwd);
+      allFiles.push(...parsed.files);
+      for (const [root, slugs] of parsed.knownSlugsByRoot) {
+        const set = knownByRoot.get(root) ?? /* @__PURE__ */ new Set();
+        slugs.forEach((s) => set.add(s));
+        knownByRoot.set(root, set);
+      }
     }
+    const byRoot = /* @__PURE__ */ new Map();
+    const allByRoot = /* @__PURE__ */ new Map();
+    for (const file of allFiles.filter(Boolean)) {
+      const found = locate(baseCwd, file);
+      if (!found) continue;
+      let dir;
+      try {
+        dir = readConfig(found.root).config.records;
+      } catch {
+        continue;
+      }
+      const allRels = allByRoot.get(found.root) ?? [];
+      if (!allRels.includes(found.rel)) allRels.push(found.rel);
+      allByRoot.set(found.root, allRels);
+      const recordMatch = found.rel.startsWith(`${dir}/`) ? found.rel.slice(dir.length + 1).match(/^([^/]+)\.md$/) : null;
+      if (recordMatch) {
+        const set = knownByRoot.get(found.root) ?? /* @__PURE__ */ new Set();
+        set.add(recordMatch[1]);
+        knownByRoot.set(found.root, set);
+      } else {
+        const rels = byRoot.get(found.root) ?? [];
+        if (!rels.includes(found.rel)) rels.push(found.rel);
+        byRoot.set(found.root, rels);
+      }
+    }
+    if (allByRoot.size === 0 && knownByRoot.size === 0) return null;
+    const snapshot = this.store.read(scope.agentKey);
+    const shownSet = new Set(snapshot.shown);
+    for (const [root, slugs] of knownByRoot) {
+      for (const slug of slugs) shownSet.add(seen(root, slug));
+    }
+    const readSources = this.sources.filter((s) => s.appliesOn.includes("read"));
+    const computedItems = [];
+    const silentShownKeys = [];
+    for (const [root, allRels] of allByRoot) {
+      const adrRels = byRoot.get(root) ?? [];
+      for (const source of readSources) {
+        try {
+          const contribution = source.collect({
+            mode: "read",
+            root,
+            files: allRels,
+            adrFiles: adrRels,
+            shown: shownSet,
+            isShell,
+            ctx
+          });
+          computedItems.push(...contribution.items);
+          silentShownKeys.push(...contribution.silentShownKeys);
+        } catch {
+        }
+      }
+    }
+    if (computedItems.length === 0 && silentShownKeys.length === 0 && knownByRoot.size === 0) return null;
+    return this.store.update(scope.agentKey, (state) => {
+      for (const [root, slugs] of knownByRoot) noteKnown(state, root, [...slugs]);
+      enqueue(state, computedItems, silentShownKeys);
+      return ctx.delivery === "inline" ? flush(state, this.sources, ctx) : null;
+    });
   }
-  const byRoot = /* @__PURE__ */ new Map();
-  const allByRoot = /* @__PURE__ */ new Map();
-  for (const file of allFiles.filter(Boolean)) {
-    const found = locate(baseCwd, file);
-    if (!found) continue;
-    const allRels = allByRoot.get(found.root) ?? [];
-    if (!allRels.includes(found.rel)) allRels.push(found.rel);
-    allByRoot.set(found.root, allRels);
-    const dir = recordDir(found.root);
-    const recordMatch = found.rel.startsWith(`${dir}/`) ? found.rel.slice(dir.length + 1).match(/^([^/]+)\.md$/) : null;
-    if (recordMatch) {
-      const set = knownByRoot.get(found.root) ?? /* @__PURE__ */ new Set();
-      set.add(recordMatch[1]);
-      knownByRoot.set(found.root, set);
-    } else {
+  /**
+   * PreToolUse (Edit / Write) handler: pauses an edit once with applicable edit-mode briefings
+   * (e.g. ADRs & stale markers, never scoped rules) if unseen, records edited repos for Stop,
+   * and clears any stale `lastStopBlock`.
+   */
+  onPreEdit({ scope, files, cwd }, ctx) {
+    const baseCwd = cwd || process.cwd();
+    const byRoot = /* @__PURE__ */ new Map();
+    for (const file of files.filter(Boolean)) {
+      const found = locate(baseCwd, file);
+      if (!found) continue;
       const rels = byRoot.get(found.root) ?? [];
       if (!rels.includes(found.rel)) rels.push(found.rel);
       byRoot.set(found.root, rels);
     }
-  }
-  if (allByRoot.size === 0 && knownByRoot.size === 0) return null;
-  const snapshot = readSession(scope.agentKey, ctx.stateDir);
-  const shownSet = new Set(snapshot.shown);
-  for (const [root, slugs] of knownByRoot) {
-    for (const slug of slugs) shownSet.add(seen(root, slug));
-  }
-  const computedItems = [];
-  const silentShownKeys = [];
-  for (const [root, allRels] of allByRoot) {
-    const adrRels = byRoot.get(root) ?? [];
-    if (adrRels.length > 0) {
-      const { items } = computeBriefingItems(root, adrRels, shownSet, { includeRules: false });
-      computedItems.push(...items);
-    }
-    const rules = matchScopedRules(root, allRels, {
-      shown: shownSet,
-      nativeRuleDirs: isShell ? [] : ctx.nativeRuleDirs
-    });
-    computedItems.push(...rules.items);
-    silentShownKeys.push(...rules.silentShownKeys);
-  }
-  if (computedItems.length === 0 && silentShownKeys.length === 0 && knownByRoot.size === 0) return null;
-  return withSession(
-    scope.agentKey,
-    (state) => {
-      for (const [root, slugs] of knownByRoot) noteKnown(state, root, [...slugs]);
-      enqueue(state, computedItems, silentShownKeys);
-      return ctx.delivery === "inline" ? flush(state, ctx) : null;
-    },
-    ctx.stateDir
-  );
-}
-function onPreEdit({ scope, files, cwd }, ctx) {
-  const baseCwd = cwd || process.cwd();
-  const byRoot = /* @__PURE__ */ new Map();
-  for (const file of files.filter(Boolean)) {
-    const found = locate(baseCwd, file);
-    if (!found) continue;
-    const rels = byRoot.get(found.root) ?? [];
-    if (!rels.includes(found.rel)) rels.push(found.rel);
-    byRoot.set(found.root, rels);
-  }
-  if (byRoot.size === 0) return { deny: false, reason: "" };
-  const agentSnapshot = readSession(scope.agentKey, ctx.stateDir);
-  const sessionSnapshot = scope.agentKey === scope.sessionKey ? agentSnapshot : readSession(scope.sessionKey, ctx.stateDir);
-  const shownSet = new Set(agentSnapshot.shown);
-  const computedItems = [];
-  for (const [root, rels] of byRoot) {
-    const { items } = computeBriefingItems(root, rels, shownSet, { includeRules: false });
-    computedItems.push(...items);
-  }
-  const editedRoots = [...byRoot.keys()];
-  const needsSessionUpdate = Boolean(sessionSnapshot.lastStopBlock) || editedRoots.some((r) => !sessionSnapshot.roots.includes(r));
-  if (!needsSessionUpdate && computedItems.length === 0) return { deny: false, reason: "" };
-  const updateSession = (state) => {
-    for (const root of editedRoots) {
-      if (!state.roots.includes(root)) state.roots.push(root);
-    }
-    delete state.lastStopBlock;
-  };
-  const claimFresh = (state) => {
-    if (computedItems.length === 0) return [];
-    const liveShown = new Set(state.shown);
-    const claimed = [];
-    for (const item of computedItems) {
-      if (liveShown.has(item.key) || item.realpathKey && liveShown.has(item.realpathKey)) continue;
-      liveShown.add(item.key);
-      if (item.realpathKey) liveShown.add(item.realpathKey);
-      claimed.push(item);
-    }
-    if (claimed.length > 0) state.shown = [...liveShown];
-    return claimed;
-  };
-  let surviving = [];
-  if (scope.agentKey === scope.sessionKey) {
-    surviving = withSession(
-      scope.agentKey,
-      (state) => {
-        updateSession(state);
-        return claimFresh(state);
-      },
-      ctx.stateDir
-    );
-  } else {
-    if (needsSessionUpdate) withSession(scope.sessionKey, updateSession, ctx.stateDir);
-    if (computedItems.length > 0) surviving = withSession(scope.agentKey, claimFresh, ctx.stateDir);
-  }
-  if (surviving.length === 0) return { deny: false, reason: "" };
-  const relLabel = [...byRoot.values()].flat().join(", ");
-  const reason = renderItems(surviving, ctx, { mode: "edit", rel: relLabel }) ?? "";
-  return reason ? { deny: true, reason } : { deny: false, reason: "" };
-}
-function onPreInvocation({ scope }, ctx) {
-  return withSession(scope.agentKey, (state) => flush(state, ctx), ctx.stateDir);
-}
-function safeChangedComments(root, near) {
-  try {
-    return changedComments(root, "HEAD", near);
-  } catch {
-    return [];
-  }
-}
-function onStop({ scope, workspaceDirs, alreadyContinuing = false }, ctx) {
-  const pass = { block: false, reason: "" };
-  if (alreadyContinuing) return pass;
-  const snapshot = readSession(scope.sessionKey, ctx.stateDir);
-  const homeRoots = canonicalDirs(workspaceDirs).map((dir) => findRoot(dir)).filter((r) => r !== null);
-  const homeSet = new Set(homeRoots);
-  const roots = [.../* @__PURE__ */ new Set([...homeRoots, ...snapshot.roots])].filter(
-    (root) => typeof root === "string" && existsSync9(join13(root, CONFIG_FILE))
-  );
-  if (roots.length === 0) return pass;
-  const snapshotFlagged = new Set(snapshot.flagged);
-  const checks = [];
-  for (const root of roots) {
-    if (git(["status", "--porcelain"], root).trim() === "") continue;
-    const where = homeSet.has(root) && homeRoots.length === 1 ? "" : ` in ${root}`;
-    const { errors: lintErrors } = lint(root);
-    const cfg = readConfig(root);
-    const commentsConfig = cfg.errors.length > 0 ? null : cfg.config.comments;
-    const candidateComments = commentsConfig ? safeChangedComments(root, commentsConfig.near).filter((b) => !snapshotFlagged.has(seen(root, blockKey(b)))) : [];
-    checks.push({ root, where, lintErrors, commentsConfig, candidateComments });
-  }
-  const freshCommentsByRoot = /* @__PURE__ */ new Map();
-  if (checks.some((c) => c.candidateComments.length > 0)) {
-    withSession(
-      scope.sessionKey,
-      (state) => {
-        const liveFlagged = new Set(state.flagged);
-        for (const c of checks) {
-          if (c.candidateComments.length === 0) continue;
-          const fresh = [];
-          for (const b of c.candidateComments) {
-            const key = seen(c.root, blockKey(b));
-            if (liveFlagged.has(key)) continue;
-            liveFlagged.add(key);
-            fresh.push(b);
-          }
-          if (fresh.length > 0) freshCommentsByRoot.set(c.root, fresh);
+    if (byRoot.size === 0) return { deny: false, reason: "" };
+    const agentSnapshot = this.store.read(scope.agentKey);
+    const sessionSnapshot = scope.agentKey === scope.sessionKey ? agentSnapshot : this.store.read(scope.sessionKey);
+    const shownSet = new Set(agentSnapshot.shown);
+    const editSources = this.sources.filter((s) => s.appliesOn.includes("edit"));
+    const computedItems = [];
+    for (const [root, rels] of byRoot) {
+      for (const source of editSources) {
+        try {
+          const contribution = source.collect({
+            mode: "edit",
+            root,
+            files: rels,
+            adrFiles: rels,
+            shown: shownSet,
+            isShell: false,
+            ctx
+          });
+          computedItems.push(...contribution.items);
+        } catch {
         }
-        state.flagged = [...liveFlagged];
-      },
-      ctx.stateDir
+      }
+    }
+    const editedRoots = [...byRoot.keys()];
+    const needsSessionUpdate = Boolean(sessionSnapshot.lastStopBlock) || editedRoots.some((r) => !sessionSnapshot.roots.includes(r));
+    if (!needsSessionUpdate && computedItems.length === 0) return { deny: false, reason: "" };
+    const updateSession = (state) => {
+      for (const root of editedRoots) {
+        if (!state.roots.includes(root)) state.roots.push(root);
+      }
+      delete state.lastStopBlock;
+    };
+    let surviving = [];
+    if (scope.agentKey === scope.sessionKey) {
+      surviving = this.store.update(scope.agentKey, (state) => {
+        updateSession(state);
+        return claimUnseen(state, computedItems);
+      });
+    } else {
+      if (needsSessionUpdate) this.store.update(scope.sessionKey, updateSession);
+      if (computedItems.length > 0) {
+        surviving = this.store.update(scope.agentKey, (state) => claimUnseen(state, computedItems));
+      }
+    }
+    if (surviving.length === 0) return { deny: false, reason: "" };
+    const relLabel = [...byRoot.values()].flat().join(", ");
+    const reason = renderBriefing(surviving, editSources, ctx, { mode: "edit", rel: relLabel }) ?? "";
+    return reason ? { deny: true, reason } : { deny: false, reason: "" };
+  }
+  /**
+   * PreInvocation handler (for deferred adapters like `agy`): flushes queued read briefings.
+   */
+  onPreInvocation({ scope }, ctx) {
+    if (this.store.read(scope.agentKey).pending.length === 0) return null;
+    return this.store.update(scope.agentKey, (state) => flush(state, this.sources, ctx));
+  }
+  /**
+   * Stop handler: runs git status and all registered stop checks outside the lock for every dirty repo.
+   */
+  onStop({ scope, workspaceDirs, alreadyContinuing = false, stopTurnKey }, ctx) {
+    const pass = { block: false, reason: "" };
+    if (alreadyContinuing) return pass;
+    const snapshot = this.store.read(scope.sessionKey);
+    const homeRoots = canonicalDirs(workspaceDirs).map((dir) => findRoot(dir)).filter((r) => r !== null);
+    const homeSet = new Set(homeRoots);
+    const roots = [.../* @__PURE__ */ new Set([...homeRoots, ...snapshot.roots])].filter(
+      (root) => typeof root === "string" && existsSync9(join13(root, CONFIG_FILE))
     );
-  }
-  const lines = [];
-  for (const c of checks) {
-    if (c.lintErrors.length > 0) {
-      lines.push(
-        `${ctx.cliCmd} lint found ${c.lintErrors.length} error(s)${c.where}. Fix them before finishing; broken scope or exemplars are fixed with ${ctx.cliCmd} set, never by hand (${ctx.skillName} skill):`,
-        ...c.lintErrors.map((f) => `  ${f.where}: ${f.message}`)
-      );
+    const dirtyRoots = roots.filter((root) => {
+      try {
+        return git(["status", "--porcelain"], root).trim() !== "";
+      } catch {
+        return false;
+      }
+    });
+    if (dirtyRoots.length === 0) {
+      if (stopTurnKey !== void 0 && scope.sessionKey && snapshot.lastStopBlock) {
+        this.store.update(scope.sessionKey, (state) => {
+          delete state.lastStopBlock;
+        });
+      }
+      return pass;
     }
-    const fresh = freshCommentsByRoot.get(c.root) ?? [];
-    if (fresh.length > 0 && c.commentsConfig) {
-      const rule = c.commentsConfig.rule ? `the comment rule in ${c.commentsConfig.rule}` : "the repo's comment rule";
-      lines.push(
-        `${fresh.length} comment(s) longer than ${c.commentsConfig.maxLines} lines in or near your changes${c.where}. Classify each one by ${rule} before finishing (${ctx.skillName} flow 7, Long comment):`,
-        ...fresh.map((b) => `  ${formatBlock(b)}`)
-      );
+    const stopSig = stopTurnKey !== void 0 && scope.sessionKey ? createHash4("sha256").update(`${stopTurnKey}\0${dirtyRoots.join("\0")}`).digest("hex").slice(0, 24) : null;
+    if (stopSig && snapshot.lastStopBlock === stopSig) return pass;
+    const snapshotFlagged = new Set(snapshot.flagged);
+    const prepared = [];
+    for (const root of dirtyRoots) {
+      const where = homeSet.has(root) && homeSet.size === 1 ? "" : ` in ${root}`;
+      for (const check of this.stopChecks) {
+        try {
+          const result = check.prepare({ root, where, flagged: snapshotFlagged, ctx });
+          if (result) prepared.push(result);
+        } catch {
+        }
+      }
     }
+    const hasFlagKeys = prepared.some((p) => p.flagKeys.length > 0);
+    const needsStoreUpdate = Boolean(scope.sessionKey) && (hasFlagKeys || prepared.length > 0 && Boolean(stopSig) || stopTurnKey !== void 0 && Boolean(snapshot.lastStopBlock));
+    let lines = [];
+    if (needsStoreUpdate) {
+      let alreadyBlocked = false;
+      this.store.update(scope.sessionKey, (state) => {
+        if (stopSig && state.lastStopBlock === stopSig) {
+          alreadyBlocked = true;
+          return;
+        }
+        const claimedKeys = /* @__PURE__ */ new Set();
+        if (hasFlagKeys) {
+          const liveFlagged = new Set(state.flagged);
+          for (const p of prepared) {
+            for (const key of p.flagKeys) {
+              if (liveFlagged.has(key)) continue;
+              liveFlagged.add(key);
+              claimedKeys.add(key);
+            }
+          }
+          state.flagged = [...liveFlagged];
+        }
+        const formatted = [];
+        for (const p of prepared) {
+          formatted.push(...p.format(claimedKeys));
+        }
+        lines = formatted;
+        if (formatted.length > 0 && stopSig) {
+          state.lastStopBlock = stopSig;
+        } else if (formatted.length === 0 && stopTurnKey !== void 0 && state.lastStopBlock) {
+          delete state.lastStopBlock;
+        }
+      });
+      if (alreadyBlocked) return pass;
+    } else {
+      const claimedKeys = /* @__PURE__ */ new Set();
+      for (const p of prepared) {
+        for (const key of p.flagKeys) claimedKeys.add(key);
+      }
+      for (const p of prepared) {
+        lines.push(...p.format(claimedKeys));
+      }
+    }
+    if (lines.length === 0) return pass;
+    return { block: true, reason: lines.join("\n") };
   }
-  if (lines.length === 0) return pass;
-  return { block: true, reason: lines.join("\n") };
+};
+function createDefaultHookEngine(store = new FileSessionStore()) {
+  return new HookEngine(
+    store,
+    [new AdrBriefingSource(), new ScopedRuleBriefingSource()],
+    [new LintStopCheck(), new LongCommentStopCheck()]
+  );
 }
 
-// src/hooks/adapters/agy.mjs
-var EDIT_TOOLS = /* @__PURE__ */ new Set(["edit_file", "write_file", "write_to_file", "replace_file_content", "multi_replace_file_content"]);
+// src/hooks/adapters/base.ts
+import { readFileSync as readFileSync6 } from "node:fs";
+var BaseHarnessAdapter = class {
+  engine;
+  constructor(engine) {
+    this.engine = engine;
+  }
+  readStdin() {
+    return readFileSync6(0, "utf8");
+  }
+  runFromStdin(event) {
+    try {
+      this.beforeStdin?.(event);
+    } catch {
+    }
+    try {
+      const raw = JSON.parse(this.readStdin());
+      if (raw === null || typeof raw !== "object" || Array.isArray(raw)) {
+        throw new Error("invalid hook payload");
+      }
+      const out = this.handle(event, raw);
+      if (out) process.stdout.write(out);
+    } catch {
+      const fallback = this.noop(event);
+      if (fallback) process.stdout.write(fallback);
+    }
+  }
+};
+
+// src/hooks/adapters/agy.ts
+var EDIT_TOOLS = /* @__PURE__ */ new Set([
+  "edit_file",
+  "write_file",
+  "write_to_file",
+  "replace_file_content",
+  "multi_replace_file_content"
+]);
 var READ_TOOLS = /* @__PURE__ */ new Set(["read_file", "view_file"]);
 var SHELL_TOOLS = /* @__PURE__ */ new Set(["run_command"]);
 function quotePath(path, platform = process.platform) {
@@ -11488,19 +12338,19 @@ function agyContext(opts = {}) {
   return {
     harness: "agy",
     cliCmd: `node ${quotePath(bundle, opts.platform)}`,
-    skillName: "maintaining-decisions",
+    skillName: "chochin-maintain",
     delivery: "deferred",
-    nativeRuleDirs: [],
-    stateDir: opts.stateDir
+    nativeRuleDirs: []
   };
 }
 function agyScope(input) {
-  const id = input.conversationId ?? null;
+  const id = firstString(input.conversationId);
   return { agentKey: id, sessionKey: id };
 }
 function workspaceDirsOf(input) {
-  const paths = Array.isArray(input.workspacePaths) ? input.workspacePaths : [];
-  return input.cwd ? [...paths, input.cwd] : [...paths];
+  const paths = Array.isArray(input.workspacePaths) ? input.workspacePaths.filter((p) => typeof p === "string" && p.length > 0) : [];
+  const cwd = firstString(input.cwd);
+  return cwd ? [...paths, cwd] : [...paths];
 }
 function parseToolArgs(toolCall) {
   const raw = toolCall?.args;
@@ -11508,592 +12358,236 @@ function parseToolArgs(toolCall) {
   if (typeof raw === "string") {
     try {
       const parsed = JSON.parse(raw);
-      return parsed && typeof parsed === "object" ? parsed : {};
+      return parsed !== null && typeof parsed === "object" && !Array.isArray(parsed) ? parsed : {};
     } catch {
       return {};
     }
   }
-  return typeof raw === "object" ? raw : {};
+  return typeof raw === "object" && !Array.isArray(raw) ? raw : {};
 }
-function agyNoopOutput(event) {
-  if (event === "pre-edit" || event === "stop") return JSON.stringify({ decision: "allow" });
-  return "{}";
+function firstString(...values) {
+  for (const v of values) {
+    if (typeof v === "string" && v.length > 0) return v;
+  }
+  return null;
 }
-function handleAgyEvent(event, input, opts = {}) {
-  const ctx = agyContext(opts);
-  const scope = agyScope(input);
-  const dirs = workspaceDirsOf(input);
-  const cwd = input.cwd || dirs[0];
-  switch (event) {
-    case "session-start": {
-      const text = onSessionStart(
-        {
-          scope,
-          workspaceDirs: dirs,
-          isCompact: Boolean(input.isCompact || input.source === "compact")
-        },
-        ctx
-      );
-      return text ? JSON.stringify({ injectSteps: [{ systemMessage: { systemMessage: text } }] }) : "{}";
-    }
-    case "pre-edit": {
-      const name = input.toolCall?.name;
-      if (name && !EDIT_TOOLS.has(name)) return JSON.stringify({ decision: "allow" });
-      const args = parseToolArgs(input.toolCall);
-      const file = args.Path || args.TargetFile || args.file_path;
-      if (typeof file !== "string" || !file) return JSON.stringify({ decision: "allow" });
-      const { deny, reason } = onPreEdit({ scope, files: [file], cwd }, ctx);
-      return deny ? JSON.stringify({ decision: "deny", reason }) : JSON.stringify({ decision: "allow" });
-    }
-    case "post-read": {
-      const name = input.toolCall?.name ?? "";
-      const args = parseToolArgs(input.toolCall);
-      if (READ_TOOLS.has(name)) {
-        const file = args.Path || args.AbsolutePath || args.file_path;
-        if (typeof file === "string" && file) onPostRead({ scope, files: [file], cwd }, ctx);
-      } else if (SHELL_TOOLS.has(name)) {
-        const command = args.CommandLine || args.command;
-        if (typeof command === "string" && command) onPostRead({ scope, shellCommand: command, cwd }, ctx);
-      }
-      return "{}";
-    }
-    case "pre-invocation": {
-      const text = onPreInvocation({ scope }, ctx);
-      return text ? JSON.stringify({ injectSteps: [{ systemMessage: { systemMessage: text } }] }) : "{}";
-    }
-    case "stop": {
-      if (input.fullyIdle === false) return JSON.stringify({ decision: "allow" });
-      if (input.continuationActive || typeof input.executionNum === "number" && input.executionNum > 0) {
-        return JSON.stringify({ decision: "allow" });
-      }
-      if (input.terminationReason && input.terminationReason !== "NO_TOOL_CALL") {
-        return JSON.stringify({ decision: "allow" });
-      }
-      const { block, reason } = onStop({ scope, workspaceDirs: dirs, alreadyContinuing: false }, ctx);
-      if (!block) {
-        if (scope.sessionKey && readSession(scope.sessionKey, ctx.stateDir).lastStopBlock) {
-          withSession(
-            scope.sessionKey,
-            (state) => {
-              delete state.lastStopBlock;
-            },
-            ctx.stateDir
-          );
-        }
-        return JSON.stringify({ decision: "allow" });
-      }
-      if (scope.sessionKey) {
-        const stopSig = createHash4("sha256").update(`${input.lastUserInput ?? ""}\0${reason}`).digest("hex").slice(0, 24);
-        const alreadyBlocked = withSession(
-          scope.sessionKey,
-          (state) => {
-            if (state.lastStopBlock === stopSig) return true;
-            state.lastStopBlock = stopSig;
-            return false;
+var AgyAdapter = class extends BaseHarnessAdapter {
+  name = "agy";
+  context;
+  constructor(opts = {}) {
+    super(opts.engine ?? createDefaultHookEngine(opts.store ?? new FileSessionStore(opts.stateDir)));
+    this.context = agyContext(opts);
+  }
+  noop(event) {
+    if (event === "pre-edit" || event === "stop") return JSON.stringify({ decision: "allow" });
+    return "{}";
+  }
+  handle(event, input) {
+    const scope = agyScope(input);
+    const dirs = workspaceDirsOf(input);
+    const cwd = firstString(input.cwd) ?? dirs[0];
+    switch (event) {
+      case "session-start": {
+        const text = this.engine.onSessionStart(
+          {
+            scope,
+            workspaceDirs: dirs,
+            isCompact: Boolean(input.isCompact || input.source === "compact")
           },
-          ctx.stateDir
+          this.context
         );
-        if (alreadyBlocked) return JSON.stringify({ decision: "allow" });
+        return text ? JSON.stringify({ injectSteps: [{ systemMessage: { systemMessage: text } }] }) : "{}";
       }
-      return JSON.stringify({ decision: "continue", reason });
+      case "pre-edit": {
+        const name = firstString(input.toolCall?.name);
+        if (name && !EDIT_TOOLS.has(name)) return JSON.stringify({ decision: "allow" });
+        const args = parseToolArgs(input.toolCall);
+        const file = firstString(args.Path, args.TargetFile, args.file_path);
+        if (!file) return JSON.stringify({ decision: "allow" });
+        const { deny, reason } = this.engine.onPreEdit({ scope, files: [file], cwd }, this.context);
+        return deny ? JSON.stringify({ decision: "deny", reason }) : JSON.stringify({ decision: "allow" });
+      }
+      case "post-read": {
+        const name = firstString(input.toolCall?.name) ?? "";
+        const args = parseToolArgs(input.toolCall);
+        if (READ_TOOLS.has(name)) {
+          const file = firstString(args.Path, args.AbsolutePath, args.file_path);
+          if (file) this.engine.onPostRead({ scope, files: [file], cwd }, this.context);
+        } else if (SHELL_TOOLS.has(name)) {
+          const command = firstString(args.CommandLine, args.command);
+          if (command) this.engine.onPostRead({ scope, shellCommand: command, cwd }, this.context);
+        }
+        return "{}";
+      }
+      case "pre-invocation": {
+        const text = this.engine.onPreInvocation({ scope }, this.context);
+        return text ? JSON.stringify({ injectSteps: [{ systemMessage: { systemMessage: text } }] }) : "{}";
+      }
+      case "stop": {
+        if (input.fullyIdle === false) return JSON.stringify({ decision: "allow" });
+        if (input.continuationActive || typeof input.executionNum === "number" && input.executionNum > 0) {
+          return JSON.stringify({ decision: "allow" });
+        }
+        const terminationReason = firstString(input.terminationReason);
+        if (terminationReason && terminationReason !== "NO_TOOL_CALL") {
+          return JSON.stringify({ decision: "allow" });
+        }
+        const lastUserInput = typeof input.lastUserInput === "string" ? input.lastUserInput : "";
+        const { block, reason } = this.engine.onStop(
+          {
+            scope,
+            workspaceDirs: dirs,
+            alreadyContinuing: false,
+            stopTurnKey: scope.sessionKey ? lastUserInput : void 0
+          },
+          this.context
+        );
+        return block ? JSON.stringify({ decision: "continue", reason }) : JSON.stringify({ decision: "allow" });
+      }
     }
-    default:
-      return agyNoopOutput(event);
   }
-}
-function main(event) {
-  try {
-    const input = JSON.parse(readFileSync6(0, "utf8"));
-    process.stdout.write(handleAgyEvent(event, input));
-  } catch {
-    process.stdout.write(agyNoopOutput(event));
-  }
-}
+};
 
-// src/hooks/adapters/claude.mjs
+// src/hooks/adapters/claude.ts
 import { appendFileSync, existsSync as existsSync10, readFileSync as readFileSync7 } from "node:fs";
-function claudeContext(opts = {}) {
+function nonEmptyString(value) {
+  return typeof value === "string" && value.length > 0 ? value : null;
+}
+function claudeContext() {
   return {
     harness: "claude",
     cliCmd: "chochin",
-    skillName: "chochin:maintaining-decisions",
+    skillName: "chochin:chochin-maintain",
     delivery: "inline",
-    nativeRuleDirs: [CLAUDE_RULES_DIR],
-    stateDir: opts.stateDir
+    nativeRuleDirs: [CLAUDE_RULES_DIR]
   };
 }
 function claudeScope(input) {
-  const sessionKey = input.session_id ?? null;
-  const agentKey = input.session_id ? input.agent_id ? `${input.session_id}\0${input.agent_id}` : input.session_id : null;
+  const sessionKey = nonEmptyString(input.session_id);
+  const agentId = nonEmptyString(input.agent_id);
+  const agentKey = sessionKey ? agentId ? `${sessionKey}\0${agentId}` : sessionKey : null;
   return { agentKey, sessionKey };
 }
 function defineCommand(env, bundle) {
   const file = env.CLAUDE_ENV_FILE;
   const root = env.CLAUDE_PLUGIN_ROOT;
   if (!file || !root && !bundle) return;
-  const target = bundle ?? `${toPosix(
-    /** @type {string} */
-    root
-  )}/lib/chochin.mjs`;
+  const target = bundle ?? `${toPosix(root ?? "")}/lib/chochin.mjs`;
   const posixBundle = toPosix(target);
   const line = `chochin() { node '${posixBundle.replaceAll("'", "'\\''")}' "$@"; }
 `;
   const current = existsSync10(file) ? readFileSync7(file, "utf8") : "";
-  if (!current.includes(line)) appendFileSync(file, line);
-}
-function handleClaudeEvent(event, input, opts = {}) {
-  const ctx = claudeContext(opts);
-  const scope = claudeScope(input);
-  switch (event) {
-    case "session-start": {
-      const context = onSessionStart(
-        {
-          scope,
-          workspaceDirs: input.cwd ? [input.cwd] : [],
-          isCompact: input.source === "compact"
-        },
-        ctx
-      );
-      return context ? JSON.stringify({ hookSpecificOutput: { hookEventName: "SessionStart", additionalContext: context } }) : "";
-    }
-    case "pre-edit": {
-      const file = input.tool_input?.file_path ?? input.tool_input?.notebook_path;
-      if (!file) return "";
-      const { deny, reason } = onPreEdit({ scope, files: [file], cwd: input.cwd }, ctx);
-      if (!deny) return "";
-      return JSON.stringify({
-        hookSpecificOutput: {
-          hookEventName: "PreToolUse",
-          permissionDecision: "deny",
-          permissionDecisionReason: reason
-        }
-      });
-    }
-    case "post-read": {
-      const isBash = input.tool_name === "Bash";
-      const context = onPostRead(
-        {
-          scope,
-          files: isBash ? [] : [input.tool_input?.file_path ?? ""].filter(Boolean),
-          shellCommand: isBash ? input.tool_input?.command ?? "" : void 0,
-          cwd: input.cwd
-        },
-        ctx
-      );
-      return context ? JSON.stringify({ hookSpecificOutput: { hookEventName: "PostToolUse", additionalContext: context } }) : "";
-    }
-    case "stop": {
-      const { block, reason } = onStop(
-        {
-          scope,
-          workspaceDirs: input.cwd ? [input.cwd] : [],
-          alreadyContinuing: Boolean(input.stop_hook_active)
-        },
-        ctx
-      );
-      return block ? JSON.stringify({ decision: "block", reason }) : "";
-    }
-    default:
-      return "";
+  if (!current.includes(line)) {
+    const prefix = current.length > 0 && !current.endsWith("\n") ? "\n" : "";
+    appendFileSync(file, `${prefix}${line}`);
   }
 }
-function main2(event) {
-  if (event === "session-start") {
-    try {
-      defineCommand(process.env);
-    } catch {
+var ClaudeAdapter = class extends BaseHarnessAdapter {
+  name = "claude";
+  context = claudeContext();
+  constructor(opts = {}) {
+    super(opts.engine ?? createDefaultHookEngine(opts.store ?? new FileSessionStore(opts.stateDir)));
+  }
+  beforeStdin(event) {
+    if (event !== "session-start") return;
+    defineCommand(process.env);
+  }
+  noop(_event) {
+    return "";
+  }
+  handle(event, input) {
+    const scope = claudeScope(input);
+    const cwd = nonEmptyString(input.cwd) ?? void 0;
+    const toolName = nonEmptyString(input.tool_name);
+    const toolInput = input.tool_input !== null && typeof input.tool_input === "object" && !Array.isArray(input.tool_input) ? input.tool_input : void 0;
+    switch (event) {
+      case "session-start": {
+        const context = this.engine.onSessionStart(
+          {
+            scope,
+            workspaceDirs: cwd ? [cwd] : [],
+            isCompact: input.source === "compact"
+          },
+          this.context
+        );
+        return context ? JSON.stringify({ hookSpecificOutput: { hookEventName: "SessionStart", additionalContext: context } }) : "";
+      }
+      case "pre-edit": {
+        const file = nonEmptyString(toolInput?.file_path) ?? nonEmptyString(toolInput?.notebook_path);
+        if (!file) return "";
+        const { deny, reason } = this.engine.onPreEdit({ scope, files: [file], cwd }, this.context);
+        if (!deny) return "";
+        return JSON.stringify({
+          hookSpecificOutput: {
+            hookEventName: "PreToolUse",
+            permissionDecision: "deny",
+            permissionDecisionReason: reason
+          }
+        });
+      }
+      case "post-read": {
+        const isBash = toolName === "Bash";
+        const file = nonEmptyString(toolInput?.file_path);
+        const command = nonEmptyString(toolInput?.command);
+        const context = this.engine.onPostRead(
+          {
+            scope,
+            files: isBash || !file ? [] : [file],
+            shellCommand: isBash ? command ?? "" : void 0,
+            cwd
+          },
+          this.context
+        );
+        return context ? JSON.stringify({ hookSpecificOutput: { hookEventName: "PostToolUse", additionalContext: context } }) : "";
+      }
+      case "stop": {
+        const { block, reason } = this.engine.onStop(
+          {
+            scope,
+            workspaceDirs: cwd ? [cwd] : [],
+            alreadyContinuing: Boolean(input.stop_hook_active)
+          },
+          this.context
+        );
+        return block ? JSON.stringify({ decision: "block", reason }) : "";
+      }
+      case "pre-invocation":
+        return "";
     }
-  }
-  try {
-    const input = JSON.parse(readFileSync7(0, "utf8"));
-    const out = handleClaudeEvent(event, input);
-    if (out) process.stdout.write(out);
-  } catch {
-  }
-}
-
-// src/cli/commands.mjs
-import { readFileSync as readFileSync8, realpathSync as realpathSync6 } from "node:fs";
-import { join as join17, resolve as resolvePath2 } from "node:path";
-
-// src/records/store.mjs
-var import_yaml5 = __toESM(require_dist(), 1);
-import { existsSync as existsSync11, mkdirSync as mkdirSync2, writeFileSync as writeFileSync3 } from "node:fs";
-import { dirname as dirname2, join as join14, relative as relative4, resolve as resolvePath } from "node:path";
-function isoDate(d) {
-  const pad = (n) => String(n).padStart(2, "0");
-  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
-}
-function titleFromSlug(slug) {
-  const words = slug.replace(/-/g, " ");
-  return words.charAt(0).toUpperCase() + words.slice(1);
-}
-var GUIDANCE = {
-  accepted: {
-    Context: "The forces at play: what problem made a decision necessary.",
-    Decision: "One or two sentences, stated so they can be applied. The first sentence is the summary line.",
-    Why: "The reasons. Each rejected alternative gets one line.",
-    Consequences: "What becomes easier, what becomes harder, what follows from this.",
-    Reuse: "What a fresh session would otherwise build from scratch, and what to use instead."
-  },
-  undecided: {
-    Context: "The open problem, in one or two sentences. The first sentence is the summary line.",
-    Options: "Each option with its cost, one short paragraph or a few bullets each.",
-    "Current state": "Which option the code follows today, as one bullet per option, each naming the files that follow it."
   }
 };
-var guidance = (text) => `
-<!-- ${text} -->
 
-`;
-var templateBody = (sections) => Object.entries(sections).map(([name, text]) => `## ${name}
-${guidance(text)}`).join("");
-function template(slug, { status: recStatus, today }) {
-  const fm = [
-    `status: ${recStatus}`,
-    `date: ${isoDate(today)}`,
-    "tags: []",
-    "scope: []",
-    "exemplars: []"
-  ];
-  if (recStatus === "accepted") fm.push("supersedes: []", "superseded-by: null");
-  const body = templateBody(GUIDANCE[recStatus]).trimEnd() + "\n";
-  return `---
-${fm.join("\n")}
----
-
-# ${titleFromSlug(slug)}
-
-${body}`;
+// src/hooks/adapters/index.ts
+var HARNESS_NAMES = ["claude", "agy"];
+var HOOK_EVENTS = [
+  "session-start",
+  "pre-edit",
+  "post-read",
+  "pre-invocation",
+  "stop"
+];
+var ADAPTER_REGISTRY = {
+  claude: (store) => new ClaudeAdapter({ store }),
+  agy: (store) => new AgyAdapter({ store })
+};
+function isHarnessName(value) {
+  return HARNESS_NAMES.includes(value);
 }
-function createRecord(root, slug, opts) {
-  const recordStatus = opts.status ?? "accepted";
-  if (recordStatus !== "accepted" && recordStatus !== "undecided") {
-    throw new CliError("--status for a new record is accepted or undecided", 2);
-  }
-  if (opts.supersedes && recordStatus !== "accepted") {
-    throw new CliError("only an accepted record can supersede another", 2);
-  }
-  if (!SLUG_RE.test(slug)) throw new CliError(`"${slug}" is not a valid slug (lowercase words joined by -)`, 1);
-  const file = `${recordDir(root)}/${slug}.md`;
-  if (existsSync11(join14(root, file))) throw new CliError(`${file} already exists`, 1);
-  if (opts.supersedes) assertSupersedable(root, opts.supersedes);
-  mkdirSync2(dirname2(join14(root, file)), { recursive: true });
-  writeFileSync3(join14(root, file), template(slug, { status: recordStatus, today: opts.today ?? /* @__PURE__ */ new Date() }));
-  if (opts.supersedes) supersede(root, opts.supersedes, slug);
-  return file;
+function isHookEvent(value) {
+  return HOOK_EVENTS.includes(value);
 }
-function assertSupersedable(root, slug) {
-  const record = findRecord(root, slug);
-  if (!record) throw new CliError(`no record named ${slug}`, 1);
-  if (status(record) !== "accepted") {
-    throw new CliError(`${slug} is ${status(record)}; only an accepted record can be superseded`, 1);
-  }
-  return record;
-}
-function setValue(doc, key, value) {
-  const node = doc.get(key, true);
-  if ((0, import_yaml5.isScalar)(node)) node.value = value;
-  else doc.set(key, value);
-}
-function supersede(root, oldSlug, newSlug) {
-  if (oldSlug === newSlug) throw new CliError("a record can't supersede itself", 2);
-  const older = assertSupersedable(root, oldSlug);
-  const newer = findRecord(root, newSlug);
-  if (!newer) throw new CliError(`no record named ${newSlug}`, 1);
-  if (status(newer) !== "accepted") {
-    throw new CliError(`${newSlug} is ${status(newer)}; the superseding record must be accepted`, 1);
-  }
-  if (!older.doc || older.doc.errors.length > 0 || !newer.doc || newer.doc.errors.length > 0) {
-    throw new CliError("both records need valid frontmatter; run chochin lint", 1);
-  }
-  setValue(older.doc, "status", "superseded");
-  setValue(older.doc, "superseded-by", newSlug);
-  const list2 = newer.doc.get("supersedes", true);
-  if ((0, import_yaml5.isSeq)(list2)) {
-    if (!list2.items.some((item) => (0, import_yaml5.isScalar)(item) && item.value === oldSlug)) list2.add(oldSlug);
-  } else {
-    newer.doc.set("supersedes", newer.doc.createNode([oldSlug], { flow: true }));
-  }
-  writeFrontmatter(root, older);
-  writeFrontmatter(root, newer);
-}
-function requireRecord(root, slug) {
-  const record = findRecord(root, slug);
-  if (!record) throw new CliError(`no record named ${slug}`, 1);
-  if (!record.doc || record.doc.errors.length > 0) throw new CliError(`fix the frontmatter of ${record.file} first`, 1);
-  return { record, doc: record.doc };
-}
-function setList(doc, key, values, flow) {
-  const fresh = doc.createNode(values);
-  if ((0, import_yaml5.isSeq)(fresh)) {
-    fresh.flow = flow;
-    for (const item of fresh.items) if ((0, import_yaml5.isMap)(item)) item.flow = true;
-  }
-  const existing = doc.get(key, true);
-  if ((0, import_yaml5.isSeq)(existing) && (0, import_yaml5.isSeq)(fresh)) {
-    existing.items = fresh.items;
-    existing.flow = flow;
-  } else {
-    doc.set(key, fresh);
-  }
-}
-function parseExemplar(root, cwd, spec) {
-  const hash = spec.indexOf("#");
-  const rawPath = hash < 0 ? spec : spec.slice(0, hash);
-  const symbol = hash < 0 ? void 0 : spec.slice(hash + 1);
-  const abs = resolvePath(cwd, rawPath);
-  const resolved = resolveRealPath(abs) ?? abs;
-  const rel = relative4(root, resolved);
-  if (rel === "" || !isWithinRoot(rel)) throw new CliError(`${rawPath} is outside the repo`, 2);
-  const path = toPosix(rel);
-  return symbol === void 0 ? { path } : { path, symbol };
-}
-function setFields(root, cwd, slug, opts) {
-  const { exemplar, scope } = opts;
-  const clearExemplars = opts["no-exemplars"] === true;
-  if (opts.tags === void 0 && scope === void 0 && exemplar === void 0 && !clearExemplars) {
-    throw new CliError("set needs --tags, --scope, --exemplar or --no-exemplars", 2);
-  }
-  if (exemplar !== void 0 && clearExemplars) throw new CliError("--exemplar and --no-exemplars conflict", 2);
-  const { record, doc } = requireRecord(root, slug);
-  const files = listFiles(root);
-  const errors = [];
-  const warnings = [];
-  const fields = [];
-  if (opts.tags !== void 0) {
-    const tags = [...new Set(opts.tags.split(",").map((t) => t.trim()).filter(Boolean))];
-    if (tags.length > MAX_TAGS) errors.push(`takes at most ${MAX_TAGS} tags, got ${tags.length}`);
-    const vocab = loadVocabulary(root);
-    try {
-      assertKnownTags(vocab, tags);
-      const matched = new Set(suggestTags(vocab, record, [], Infinity).map((s) => s.tag));
-      for (const t of tags.filter((t2) => !matched.has(t2))) {
-        warnings.push(
-          `tag "${t}": none of its words appear in the record; if it fits, consider adding a word the record uses: chochin tags edit ${t} --add <word>`
-        );
-      }
-    } catch (e) {
-      if (!(e instanceof CliError)) throw e;
-      errors.push(e.message);
-    }
-    fields.push("tags");
-    setList(doc, "tags", tags, true);
-  }
-  if (scope !== void 0) {
-    errors.push(...scopeErrors(files, scope));
-    fields.push("scope");
-    setList(doc, "scope", scope, false);
-  }
-  if (exemplar !== void 0 || clearExemplars) {
-    const exemplars = (exemplar ?? []).map((spec) => parseExemplar(root, cwd, spec));
-    errors.push(...exemplarErrors(root, files, exemplars));
-    fields.push("exemplars");
-    setList(doc, "exemplars", exemplars, clearExemplars);
-  }
-  if (errors.length > 0) throw new CliError(errors.join("\n"), 1);
-  writeFrontmatter(root, record);
-  return { fields, warnings };
-}
-function deprecate(root, slug, opts) {
-  const reason = opts.reason?.trim();
-  if (!reason) throw new CliError("deprecate needs --reason", 2);
-  const { record, doc } = requireRecord(root, slug);
-  const current = status(record);
-  if (current !== "accepted" && current !== "undecided") {
-    throw new CliError(`${slug} is ${current}; only an accepted or undecided record can be deprecated`, 1);
-  }
-  setValue(doc, "status", "deprecated");
-  const last = record.sections[record.sections.length - 1];
-  if (last) last.body = last.body.trimEnd() + "\n\n";
-  record.sections.push({ name: "Deprecated", body: `
-${isoDate(opts.today ?? /* @__PURE__ */ new Date())}: ${reason}
-` });
-  writeRecord(root, record);
-}
-function resolve3(root, slug, opts) {
-  const { record, doc } = requireRecord(root, slug);
-  if (status(record) !== "undecided") throw new CliError(`${slug} is ${status(record)}, not undecided`, 1);
-  setValue(doc, "status", "accepted");
-  setValue(doc, "date", isoDate(opts.today ?? /* @__PURE__ */ new Date()));
-  if (!doc.has("supersedes")) doc.set("supersedes", doc.createNode([], { flow: true }));
-  if (!doc.has("superseded-by")) doc.set("superseded-by", null);
-  const context = section(record, "Context");
-  const options = section(record, "Options");
-  const interim = section(record, "Current state");
-  const others = record.sections.filter((s) => !["Context", "Options", "Current state"].includes(s.name));
-  const { Context, ...rest } = GUIDANCE.accepted;
-  const considered = [
-    options ? options.body.trim() : "",
-    interim ? `### Interim state before the decision
-
-${interim.body.trim()}` : ""
-  ].filter(Boolean);
-  record.sections = [
-    { name: "Context", body: context ? context.body : guidance(Context) },
-    ...Object.entries(rest).map(([name, text]) => ({ name, body: guidance(text) })),
-    ...considered.length > 0 ? [{ name: "Options considered", body: `
-${considered.join("\n\n")}
-
-` }] : [],
-    ...others
-  ];
-  writeRecord(root, record);
+function createHarnessAdapter(name, store) {
+  return ADAPTER_REGISTRY[name](store);
 }
 
-// src/vocab/mutate.mjs
-var import_yaml6 = __toESM(require_dist(), 1);
-import { mkdirSync as mkdirSync3, writeFileSync as writeFileSync4 } from "node:fs";
-import { dirname as dirname3, join as join15 } from "node:path";
-function assertSpecific(words) {
-  const generic = words.filter((k) => GENERIC_WORDS.has(k));
-  if (generic.length > 0) throw new CliError(`"${generic[0]}" is too generic to be a keyword`, 1);
-}
-function requireDoc(vocab) {
-  if (!vocab.doc || vocab.doc.errors.length > 0) throw new CliError(`${vocab.file} doesn't parse; fix it first`, 1);
-  const doc = vocab.doc;
-  if (doc.contents === null) doc.contents = /** @type {any} */
-  doc.createNode({});
-  if (!(0, import_yaml6.isMap)(doc.contents)) throw new CliError(`${vocab.file} must be a map of tags`, 1);
-  return { doc, map: doc.contents };
-}
-function saveVocabulary(root, doc) {
-  if ((0, import_yaml6.isMap)(doc.contents)) {
-    for (const pair of doc.contents.items) {
-      const seq = (0, import_yaml6.isMap)(pair.value) ? pair.value.get("keywords", true) : null;
-      if (!(0, import_yaml6.isSeq)(seq)) continue;
-      seq.flow = false;
-      const key = (item) => String((0, import_yaml6.isScalar)(item) ? item.value : item);
-      seq.items.sort((a, b) => key(a) < key(b) ? -1 : key(a) > key(b) ? 1 : 0);
-    }
-  }
-  const dest = join15(root, tagsFile(root));
-  mkdirSync3(dirname3(dest), { recursive: true });
-  writeFileSync4(dest, doc.toString(YAML_STYLE));
-}
-function insertTag(doc, map, name, def) {
-  const node = (
-    /** @type {import("yaml").YAMLMap} */
-    doc.createNode({ covers: def.covers, keywords: def.keywords })
-  );
-  const pair = doc.createPair(name, node);
-  const at = map.items.findIndex((p) => String((0, import_yaml6.isScalar)(p.key) ? p.key.value : p.key) > name);
-  map.items.splice(
-    at < 0 ? map.items.length : at,
-    0,
-    /** @type {any} */
-    pair
-  );
-}
-function overlaps(vocab, name, words) {
-  const notes = [];
-  for (const w of [name, ...words]) {
-    const others = tagsForWord(vocab, w).filter((t) => t !== name);
-    if (others.length > 0) notes.push(`"${w}" is also on: ${others.join(", ")}`);
-  }
-  return notes;
-}
-function addTag(root, name, opts) {
-  if (!SLUG_RE.test(name)) throw new CliError(`"${name}" is not a valid tag (lowercase words joined by -)`, 1);
-  const covers = (opts.covers ?? "").trim();
-  const keywords = parseWords(opts.keywords);
-  if (!covers) throw new CliError("tags add needs --covers", 2);
-  if (keywords.length === 0) throw new CliError("tags add needs --keywords", 2);
-  assertSpecific(keywords);
-  const vocab = loadVocabulary(root);
-  if (vocab.tags.has(name)) throw new CliError(`tag ${name} already exists; use tags edit`, 1);
-  const { doc, map } = requireDoc(vocab);
-  insertTag(doc, map, name, { name, covers, keywords });
-  saveVocabulary(root, doc);
-  return overlaps(vocab, name, keywords);
-}
-function editTag(root, name, opts) {
-  const requested = parseWords(opts.add);
-  const remove = parseWords(opts.remove);
-  const covers = opts.covers?.trim();
-  if (covers === void 0 && requested.length === 0 && remove.length === 0) {
-    throw new CliError("tags edit needs --covers, --add or --remove", 2);
-  }
-  if (covers === "") throw new CliError("--covers can't be empty", 2);
-  assertSpecific(requested);
-  const vocab = loadVocabulary(root);
-  const tag = vocab.tags.get(name);
-  if (!tag) throw new CliError(unknownTagMessage(vocab, name), 1);
-  const missing = remove.filter((k) => !tag.keywords.includes(k));
-  if (missing.length > 0) throw new CliError(`tag ${name} has no keyword(s): ${missing.join(", ")}`, 1);
-  const known = requested.filter((k) => tagsForWord(vocab, k).includes(name));
-  const add = requested.filter((k) => !known.includes(k));
-  const next = [...tag.keywords.filter((k) => !remove.includes(k)), ...add];
-  if (next.length === 0) throw new CliError(`tag ${name} would have no keywords left`, 1);
-  const { doc, map } = requireDoc(vocab);
-  const def = map.get(name, true);
-  if (!(0, import_yaml6.isMap)(def)) throw new CliError(`tag ${name} isn't a map in ${vocab.file}`, 1);
-  if (covers !== void 0) {
-    const node = def.get("covers", true);
-    if ((0, import_yaml6.isScalar)(node)) node.value = covers;
-    else def.set("covers", covers);
-  }
-  const seq = def.get("keywords", true);
-  if ((0, import_yaml6.isSeq)(seq)) {
-    seq.items = seq.items.filter((item) => !((0, import_yaml6.isScalar)(item) && remove.includes(String(item.value))));
-    for (const k of add) seq.add(k);
-  } else {
-    def.set("keywords", doc.createNode(next));
-  }
-  saveVocabulary(root, doc);
-  return [...known.map((k) => `"${k}" already finds ${name}; not added`), ...overlaps(vocab, name, add)];
-}
-function mergeTag(root, from, into) {
-  if (from === into) throw new CliError("a tag can't be merged into itself", 2);
-  if (!SLUG_RE.test(into)) throw new CliError(`"${into}" is not a valid tag (lowercase words joined by -)`, 1);
-  const vocab = loadVocabulary(root);
-  const source = vocab.tags.get(from);
-  if (!source) throw new CliError(unknownTagMessage(vocab, from), 1);
-  const target = vocab.tags.get(into);
-  const records = loadRecords(root).filter((r) => recordTags(r).includes(from));
-  const broken = records.filter((r) => !r.doc || r.doc.errors.length > 0);
-  if (broken.length > 0) throw new CliError(`fix the frontmatter of ${broken.map((r) => r.file).join(", ")} first`, 1);
-  const { doc, map } = requireDoc(vocab);
-  const folded = [...target?.keywords ?? [], ...source.keywords, from].filter(
-    (k, i, all) => k !== into && all.indexOf(k) === i
-  );
-  map.delete(from);
-  if (target) map.delete(into);
-  insertTag(doc, map, into, { name: into, covers: target?.covers ?? source.covers, keywords: folded });
-  for (const r of records) {
-    const rdoc = (
-      /** @type {import("yaml").Document} */
-      r.doc
-    );
-    const seq = rdoc.get("tags", true);
-    if (!(0, import_yaml6.isSeq)(seq)) continue;
-    const hasInto = seq.items.some((item) => (0, import_yaml6.isScalar)(item) && item.value === into);
-    seq.items = seq.items.flatMap((item) => {
-      if (!((0, import_yaml6.isScalar)(item) && item.value === from)) return [item];
-      if (hasInto) return [];
-      item.value = into;
-      return [item];
-    });
-    writeFrontmatter(root, r);
-  }
-  saveVocabulary(root, doc);
-  return { retagged: records.length, renamed: !target };
-}
-function removeTag(root, name) {
-  const vocab = loadVocabulary(root);
-  if (!vocab.tags.has(name)) throw new CliError(unknownTagMessage(vocab, name), 1);
-  const users = loadRecords(root).filter((r) => recordTags(r).includes(name));
-  if (users.length > 0) {
-    throw new CliError(`tag ${name} is used by ${users.map((r) => r.slug).join(", ")}; use tags merge instead`, 1);
-  }
-  const { doc, map } = requireDoc(vocab);
-  map.delete(name);
-  saveVocabulary(root, doc);
-}
+// src/cli/commands.ts
+import { readFileSync as readFileSync8, realpathSync as realpathSync6 } from "node:fs";
+import { join as join15, resolve as resolvePath2 } from "node:path";
+import { parseArgs } from "node:util";
 
-// src/cli/init.mjs
-import { existsSync as existsSync12, mkdirSync as mkdirSync4, writeFileSync as writeFileSync5 } from "node:fs";
-import { dirname as dirname4, join as join16, relative as relative5 } from "node:path";
+// src/cli/init.ts
+import { existsSync as existsSync11, mkdirSync as mkdirSync4, writeFileSync as writeFileSync4 } from "node:fs";
+import { dirname as dirname4, join as join14, relative as relative5 } from "node:path";
 var MARKETPLACE = { name: "chochin", repo: "chikipipiki/chochin" };
 var INSTALL_HELP = "Install guide: https://github.com/chikipipiki/chochin#getting-started";
 var CONFIG_TEMPLATE = `# chochin: architecture decision records kept in this repo.
@@ -12127,9 +12621,9 @@ var TAGS_TEMPLATE = `# The tag vocabulary. Each tag says what it covers and the 
 #     - route
 `;
 function writeNew(root, file, content) {
-  if (existsSync12(join16(root, file))) return `kept ${file} (exists)`;
-  mkdirSync4(dirname4(join16(root, file)), { recursive: true });
-  writeFileSync5(join16(root, file), content);
+  if (existsSync11(join14(root, file))) return `kept ${file} (exists)`;
+  mkdirSync4(dirname4(join14(root, file)), { recursive: true });
+  writeFileSync4(join14(root, file), content);
   return `wrote ${file}`;
 }
 function init(root) {
@@ -12145,8 +12639,11 @@ var NEXT_STEPS = [
   "  CI: run `npx chochin lint` on every pull request."
 ];
 function repoList(cwd) {
-  const below = reposUnder(cwd, 2, (path) => existsSync12(join16(path, ".git"))).sort();
-  const entries = below.map((root) => ({ root, label: toPosix(relative5(cwd, root)) }));
+  const below = reposUnder(cwd, 2, (path) => existsSync11(join14(path, ".git"))).sort();
+  const entries = below.map((root) => ({
+    root,
+    label: toPosix(relative5(cwd, root))
+  }));
   let holding = null;
   try {
     holding = repoRoot(cwd);
@@ -12156,8 +12653,8 @@ function repoList(cwd) {
   const width = Math.max(0, ...entries.map((e) => e.label.length));
   const number = String(entries.length).length;
   return entries.map((e, i) => {
-    const status2 = existsSync12(join16(e.root, CONFIG_FILE)) ? "uses chochin" : "not set up";
-    const line = `${String(i + 1).padStart(number)}. ${e.label.padEnd(width)}  ${status2}`;
+    const status = existsSync11(join14(e.root, CONFIG_FILE)) ? "uses chochin" : "not set up";
+    const line = `${String(i + 1).padStart(number)}. ${e.label.padEnd(width)}  ${status}`;
     return e.root === holding ? `${line}  (this folder's repo)` : line;
   });
 }
@@ -12172,8 +12669,11 @@ function lintSummary(root) {
   }
   const lines = [`chochin lint finds ${errors.length} error(s), and the Stop hook blocks agents until they're fixed:`];
   for (const [folder, found] of byFolder) {
-    if (found.length > 3) lines.push(`  ${folder}  ${found.length} errors, such as ${found[0].where}: ${found[0].message}`);
-    else found.forEach((e) => lines.push(`  ${e.where}: ${e.message}`));
+    if (found.length > 3) {
+      lines.push(`  ${folder}  ${found.length} errors, such as ${found[0].where}: ${found[0].message}`);
+    } else {
+      found.forEach((e) => lines.push(`  ${e.where}: ${e.message}`));
+    }
   }
   const isMarker = (e) => e.message.startsWith("marker names no record");
   if (errors.some(isMarker)) {
@@ -12182,12 +12682,27 @@ function lintSummary(root) {
     );
   }
   if (!errors.every(isMarker)) {
-    lines.push("Errors in the records themselves are fixed through the maintaining-decisions skill.");
+    lines.push("Errors in the records themselves are fixed through the chochin-maintain skill.");
   }
   return lines;
 }
 
-// src/cli/commands.mjs
+// src/cli/commands.ts
+function parseCommandArgs(args, options) {
+  try {
+    const parsed = parseArgs({ args: [...args], options, allowPositionals: true, strict: true });
+    return { values: parsed.values, positionals: parsed.positionals };
+  } catch (err) {
+    throw new CliError(err instanceof Error ? err.message : String(err), 2);
+  }
+}
+function resolveCwd(cwd) {
+  try {
+    return realpathSync6.native(cwd);
+  } catch {
+    throw new CliError(`working directory does not exist: ${cwd}`, 1);
+  }
+}
 function locatePaths(cwd, paths) {
   const found = paths.map((p) => {
     const at = locate(cwd, p);
@@ -12195,75 +12710,97 @@ function locatePaths(cwd, paths) {
     return at;
   });
   const root = found[0].root;
-  if (found.some((at) => at.root !== root)) throw new CliError("the paths are in different repos; run chochin once per repo", 2);
+  if (found.some((at) => at.root !== root)) {
+    throw new CliError("the paths are in different repos; run chochin once per repo", 2);
+  }
   return { root, rels: found.map((at) => at.rel) };
 }
-function dispatch(command, values, positionals, io) {
-  let cwd;
-  try {
-    cwd = realpathSync6.native(io.cwd);
-  } catch {
-    throw new CliError(`working directory does not exist: ${io.cwd}`, 1);
-  }
-  if (command === "repos") {
+function expectArgs(command, positionals, n) {
+  if (positionals.length !== n) throw new CliError(`${command} takes ${n} argument(s)`, 2);
+}
+function standaloneCommand(options, handler) {
+  return (command, args, io) => {
+    const { values, positionals } = parseCommandArgs(args, options);
+    const cwd = resolveCwd(io.cwd);
+    return handler({ command, cwd, values, positionals, io });
+  };
+}
+function repoCommand(options, handler, locatePositionals) {
+  return (command, args, io) => {
+    const { values, positionals } = parseCommandArgs(args, options);
+    const cwd = resolveCwd(io.cwd);
+    const located = locatePositionals?.(values, positionals) ? locatePaths(cwd, positionals) : null;
+    const root = located?.root ?? findRoot(cwd);
+    if (!root) {
+      throw new CliError(`not inside an ADR repo (no ${CONFIG_FILE} at the git root); cd into one or pass -C <dir>`, 1);
+    }
+    return handler({ command, cwd, root, locatedRels: located?.rels ?? null, values, positionals, io });
+  };
+}
+var STANDALONE_COMMANDS = {
+  repos: standaloneCommand({}, ({ cwd, positionals, io }) => {
     if (positionals.length > 0) throw new CliError("repos takes no arguments", 2);
     const lines = repoList(cwd);
     if (lines.length === 0) throw new CliError("No git repo in this folder or the two levels below it", 1);
     lines.forEach((line) => io.out(line));
     return 0;
-  }
-  if (command === "init") {
-    if (positionals.length === 0) {
+  }),
+  init: standaloneCommand({}, ({ cwd, positionals, io }) => {
+    let dirs = positionals;
+    if (dirs.length === 0) {
       try {
-        positionals = [repoRoot(cwd)];
+        dirs = [repoRoot(cwd)];
       } catch {
         throw new CliError("chochin init runs inside a git repo", 1);
       }
     }
     const roots = [];
     const outside = [];
-    for (const dir of positionals) {
+    for (const dir of dirs) {
       try {
         roots.push(repoRoot(resolvePath2(cwd, dir)));
       } catch {
         outside.push(dir);
       }
     }
-    if (outside.length > 0) throw new CliError(`Not inside a git repo, so nothing was set up: ${outside.join(", ")}`, 1);
-    for (const root2 of new Set(roots)) {
-      io.out(`Setting up chochin in ${root2}:`);
-      init(root2).forEach((line) => io.out(line));
+    if (outside.length > 0) {
+      throw new CliError(`Not inside a git repo, so nothing was set up: ${outside.join(", ")}`, 1);
+    }
+    for (const root of new Set(roots)) {
+      io.out(`Setting up chochin in ${root}:`);
+      init(root).forEach((line) => io.out(line));
       io.out("");
     }
     NEXT_STEPS.forEach((line) => io.out(line));
     return 0;
-  }
-  const takesPaths = (command === "for" || command === "comments") && positionals.length > 0 && values.diff === void 0 && !values.why;
-  const located = takesPaths ? locatePaths(cwd, positionals) : null;
-  const root = located?.root ?? findRoot(cwd);
-  if (!root) throw new CliError(`not inside an ADR repo (no ${CONFIG_FILE} at the git root); cd into one or pass -C <dir>`, 1);
-  const expect = (n) => {
-    if (positionals.length !== n) throw new CliError(`${command} takes ${n} argument(s)`, 2);
-  };
-  switch (command) {
-    case "list": {
-      expect(0);
-      assertKnownTags(loadVocabulary(root), values.tag ?? []);
-      list(loadRecords(root), { tags: values.tag, status: values.status }).forEach((r) => io.out(formatLine(r)));
+  })
+};
+var REPO_COMMANDS = {
+  list: repoCommand(
+    { tag: { type: "string", multiple: true }, status: { type: "string" } },
+    ({ command, root, values, positionals, io }) => {
+      expectArgs(command, positionals, 0);
+      Vocabulary.load(root).assertKnown(values.tag ?? []);
+      const records = new RecordRepository(root).loadAll();
+      list(records, { tags: values.tag, status: values.status }).forEach((r) => io.out(formatLine(r)));
       return 0;
     }
-    case "search": {
+  ),
+  search: repoCommand(
+    { tag: { type: "string", multiple: true }, status: { type: "string" } },
+    ({ root, values, positionals, io }) => {
       if (positionals.length === 0) throw new CliError("search needs text", 2);
-      const vocab = loadVocabulary(root);
-      assertKnownTags(vocab, values.tag ?? []);
+      const vocab = Vocabulary.load(root);
+      vocab.assertKnown(values.tag ?? []);
       const filter = { tags: values.tag, status: values.status };
       const text = positionals.join(" ");
-      const found = search(loadRecords(root), text, filter, vocab);
+      const records = new RecordRepository(root).loadAll();
+      const found = search(records, text, filter, vocab);
       if (found.length === 0) io.out("No records match.");
       for (const { record, viaTags } of found) {
         io.out(formatLine(record) + (viaTags.length > 0 ? `  (via tag ${viaTags.join(", ")})` : ""));
       }
-      const missed = nonKeywords(vocab, text);
+      const missed = vocab.nonKeywords(text);
       if (missed.length > 0) {
         io.out(
           `Not keywords: ${missed.join(", ")}. If you then find the record one of them meant (a hook briefing, a marker, another search), add it to that record's tag: chochin tags edit <tag> --add <word>`
@@ -12271,13 +12808,18 @@ function dispatch(command, values, positionals, io) {
       }
       return 0;
     }
-    case "for": {
-      const records = loadRecords(root);
+  ),
+  for: repoCommand(
+    { diff: { type: "string" }, markdown: { type: "boolean" }, "link-base": { type: "string" } },
+    ({ command, root, locatedRels, values, positionals, io }) => {
+      const records = new RecordRepository(root).loadAll();
       if (values.markdown && values.diff === void 0) throw new CliError("--markdown needs --diff <ref>", 2);
-      if (values["link-base"] !== void 0 && !values.markdown) throw new CliError("--link-base needs --markdown", 2);
+      if (values["link-base"] !== void 0 && !values.markdown) {
+        throw new CliError("--link-base needs --markdown", 2);
+      }
       let result;
       if (values.diff !== void 0) {
-        expect(0);
+        expectArgs(command, positionals, 0);
         result = applicableToDiff(root, records, values.diff);
         if (values.markdown) {
           const changed = changedRecords(root, records, values.diff);
@@ -12286,35 +12828,49 @@ function dispatch(command, values, positionals, io) {
         }
       } else {
         if (positionals.length === 0) throw new CliError("for needs paths or --diff <ref>", 2);
-        result = applicableTo(root, records, expandPaths(located?.rels ?? [], listFiles(root)));
+        result = applicableTo(root, records, expandPaths(locatedRels ?? [], listFiles(root)));
       }
       formatApplicable(result).forEach((line) => io.out(line));
       return 0;
-    }
-    case "show": {
-      if (positionals.length === 0) throw new CliError("show needs a slug", 2);
-      positionals.forEach((slug, i) => {
-        const record = findRecord(root, slug);
-        if (!record) throw new CliError(`no record named ${slug}; chochin search <what it's about> finds records by what they say`, 1);
-        if (i > 0) io.out("");
-        io.out(`${record.file}:`);
-        io.out(readFileSync8(join17(root, record.file), "utf8").trimEnd());
-      });
-      return 0;
-    }
-    case "refs": {
-      expect(1);
-      refs(root, positionals[0]).forEach((m) => io.out(`${m.file}:${m.line}  ${m.text}`));
-      return 0;
-    }
-    case "new": {
-      expect(1);
-      if (values.tags !== void 0) {
-        throw new CliError("new doesn't take --tags: write the record, then chochin set <slug> --tags, which ranks the tags against it", 2);
+    },
+    (values, positionals) => positionals.length > 0 && values.diff === void 0
+  ),
+  show: repoCommand({}, ({ root, positionals, io }) => {
+    if (positionals.length === 0) throw new CliError("show needs a slug", 2);
+    const repo = new RecordRepository(root);
+    positionals.forEach((slug, i) => {
+      const record = repo.find(slug);
+      if (!record) {
+        throw new CliError(
+          `no record named ${slug}; chochin search <what it's about> finds records by what they say`,
+          1
+        );
       }
+      if (i > 0) io.out("");
+      io.out(`${record.file}:`);
+      io.out(readFileSync8(join15(root, record.file), "utf8").trimEnd());
+    });
+    return 0;
+  }),
+  refs: repoCommand({}, ({ command, root, positionals, io }) => {
+    expectArgs(command, positionals, 1);
+    refs(root, positionals[0]).forEach((m) => io.out(`${m.file}:${m.line}  ${m.text}`));
+    return 0;
+  }),
+  new: repoCommand(
+    { tags: { type: "string" }, status: { type: "string" }, supersedes: { type: "string" } },
+    ({ command, root, values, positionals, io }) => {
+      expectArgs(command, positionals, 1);
+      if (values.tags !== void 0) {
+        throw new CliError(
+          "new doesn't take --tags: write the record, then chochin set <slug> --tags, which ranks the tags against it",
+          2
+        );
+      }
+      const repo = new RecordRepository(root);
       const words = positionals[0].split("-").filter((w) => w.length > 2 && !GENERIC_WORDS.has(w));
-      const found = search(loadRecords(root), words.join(" "), {}, loadVocabulary(root)).slice(0, 5);
-      const file = createRecord(root, positionals[0], {
+      const found = search(repo.loadAll(), words.join(" "), {}, Vocabulary.load(root)).slice(0, 5);
+      const file = repo.create(positionals[0], {
         status: values.status,
         supersedes: values.supersedes,
         today: io.today
@@ -12326,147 +12882,187 @@ function dispatch(command, values, positionals, io) {
       }
       return 0;
     }
-    case "supersede": {
-      expect(2);
-      supersede(root, positionals[0], positionals[1]);
-      io.out(`${positionals[0]} is now superseded by ${positionals[1]}`);
-      return 0;
-    }
-    case "set": {
+  ),
+  supersede: repoCommand({}, ({ command, root, positionals, io }) => {
+    expectArgs(command, positionals, 2);
+    new RecordRepository(root).supersede(positionals[0], positionals[1]);
+    io.out(`${positionals[0]} is now superseded by ${positionals[1]}`);
+    return 0;
+  }),
+  set: repoCommand(
+    {
+      tags: { type: "string" },
+      scope: { type: "string", multiple: true },
+      exemplar: { type: "string", multiple: true },
+      "no-exemplars": { type: "boolean" }
+    },
+    ({ command, cwd, root, values, positionals, io }) => {
       if (positionals.length > 1 && (values.scope || values.exemplar)) {
         throw new CliError("--scope and --exemplar take one value each: repeat the flag for every glob or exemplar", 1);
       }
-      expect(1);
-      const records = loadRecords(root);
-      const record = records.find((r) => r.slug === positionals[0]);
-      if (values.tags !== void 0 && record) {
-        const vocab = loadVocabulary(root);
-        io.out(`Tags ranked for ${record.slug}, by the words of theirs it uses:`);
-        formatSuggestions(vocab, suggestTags(vocab, record, records)).forEach((line) => io.out(`  ${line}`));
+      expectArgs(command, positionals, 1);
+      const repo = new RecordRepository(root);
+      let vocab;
+      let record;
+      if (values.tags !== void 0) {
+        const records = repo.loadAll();
+        record = records.find((r) => r.slug === positionals[0]);
+        if (record) {
+          vocab = Vocabulary.load(root);
+          io.out(`Tags ranked for ${record.slug}, by the words of theirs it uses:`);
+          vocab.formatSuggestions(vocab.suggest(record, records)).forEach((line) => io.out(`  ${line}`));
+        }
       }
-      const { fields, warnings } = setFields(root, cwd, positionals[0], values);
+      const { fields, warnings } = repo.setFields(cwd, positionals[0], {
+        tags: values.tags,
+        scope: values.scope,
+        exemplar: values.exemplar,
+        noExemplars: values["no-exemplars"],
+        vocab,
+        record
+      });
       warnings.forEach((w) => io.err(`warn: ${w}`));
       io.out(`${positionals[0]}: set ${fields.join(", ")}`);
       return 0;
     }
-    case "deprecate": {
-      expect(1);
-      deprecate(root, positionals[0], { reason: values.reason, today: io.today });
-      io.out(`${positionals[0]} is now deprecated`);
-      return 0;
-    }
-    case "resolve": {
-      expect(1);
-      resolve3(root, positionals[0], { today: io.today });
-      io.out(`${positionals[0]} is now accepted; write Decision, Why, Consequences and Reuse, then run lint`);
-      return 0;
-    }
-    case "lint": {
-      expect(0);
-      const { errors, warnings, records } = lint(root, { base: values.base });
-      errors.forEach((f) => io.err(`error  ${f.where}: ${f.message}`));
-      warnings.forEach((f) => io.err(`warn   ${f.where}: ${f.message}`));
-      io.out(`${records} record(s): ${errors.length} error(s), ${warnings.length} warning(s)`);
-      return errors.length > 0 ? 1 : 0;
-    }
-    case "comments": {
+  ),
+  deprecate: repoCommand({ reason: { type: "string" } }, ({ command, root, values, positionals, io }) => {
+    expectArgs(command, positionals, 1);
+    new RecordRepository(root).deprecate(positionals[0], { reason: values.reason, today: io.today });
+    io.out(`${positionals[0]} is now deprecated`);
+    return 0;
+  }),
+  resolve: repoCommand({}, ({ command, root, positionals, io }) => {
+    expectArgs(command, positionals, 1);
+    new RecordRepository(root).resolve(positionals[0], { today: io.today });
+    io.out(`${positionals[0]} is now accepted; write Decision, Why, Consequences and Reuse, then run lint`);
+    return 0;
+  }),
+  lint: repoCommand({ base: { type: "string" } }, ({ command, root, values, positionals, io }) => {
+    expectArgs(command, positionals, 0);
+    const { errors, warnings, records } = lint(root, { base: values.base });
+    errors.forEach((f) => io.err(`error  ${f.where}: ${f.message}`));
+    warnings.forEach((f) => io.err(`warn   ${f.where}: ${f.message}`));
+    io.out(`${records} record(s): ${errors.length} error(s), ${warnings.length} warning(s)`);
+    return errors.length > 0 ? 1 : 0;
+  }),
+  comments: repoCommand(
+    { diff: { type: "string" }, why: { type: "boolean" } },
+    ({ command, root, locatedRels, values, positionals, io }) => {
       let blocks;
       if (values.why) {
         if (values.diff !== void 0) throw new CliError("comments takes --diff or --why, not both", 2);
         blocks = whyComments(longComments(root, listFiles(root), 1), positionals.join(" "), commentSettings(root).whyTag);
       } else if (values.diff !== void 0) {
-        expect(0);
+        expectArgs(command, positionals, 0);
         blocks = changedComments(root, values.diff);
       } else {
         const files = listFiles(root);
-        blocks = longComments(root, located ? expandPaths(located.rels, files) : files);
+        blocks = longComments(root, locatedRels ? expandPaths(locatedRels, files) : files);
       }
       blocks.forEach((b) => io.out(formatBlock(b)));
       return 0;
+    },
+    (values, positionals) => positionals.length > 0 && values.diff === void 0 && !values.why
+  ),
+  "tags list": repoCommand({}, ({ command, root, positionals, io }) => {
+    expectArgs(command, positionals, 0);
+    const vocab = Vocabulary.load(root);
+    vocab.errors.forEach((e) => io.err(e));
+    const usage = tagUsage(new RecordRepository(root).loadAll());
+    for (const t of vocab.tags.values()) {
+      io.out(`${t.name}  [${usage.get(t.name) ?? 0}]  ${t.covers}  (keywords: ${t.keywords.join(", ")})`);
     }
-    case "tags list": {
-      expect(0);
-      const vocab = loadVocabulary(root);
-      vocab.errors.forEach((e) => io.err(e));
-      const usage = tagUsage(loadRecords(root));
-      for (const t of vocab.tags.values()) {
-        io.out(`${t.name}  [${usage.get(t.name) ?? 0}]  ${t.covers}  (keywords: ${t.keywords.join(", ")})`);
-      }
-      return vocab.errors.length > 0 ? 1 : 0;
-    }
-    case "tags suggest": {
-      expect(1);
-      const records = loadRecords(root);
-      const record = records.find((r) => r.slug === positionals[0]);
-      if (!record) throw new CliError(`no record named ${positionals[0]}`, 1);
-      const vocab = loadVocabulary(root);
-      formatSuggestions(vocab, suggestTags(vocab, record, records)).forEach((line) => io.out(line));
-      return 0;
-    }
-    case "tags add": {
-      expect(1);
-      const notes = addTag(root, positionals[0], values);
+    return vocab.errors.length > 0 ? 1 : 0;
+  }),
+  "tags suggest": repoCommand({}, ({ command, root, positionals, io }) => {
+    expectArgs(command, positionals, 1);
+    const records = new RecordRepository(root).loadAll();
+    const record = records.find((r) => r.slug === positionals[0]);
+    if (!record) throw new CliError(`no record named ${positionals[0]}`, 1);
+    const vocab = Vocabulary.load(root);
+    vocab.formatSuggestions(vocab.suggest(record, records)).forEach((line) => io.out(line));
+    return 0;
+  }),
+  "tags add": repoCommand(
+    { covers: { type: "string" }, keywords: { type: "string" } },
+    ({ command, root, values, positionals, io }) => {
+      expectArgs(command, positionals, 1);
+      const notes = Vocabulary.load(root).add(positionals[0], {
+        covers: values.covers,
+        keywords: values.keywords
+      });
       io.out(`added tag ${positionals[0]}`);
       notes.forEach((n) => io.out(`  note: ${n}`));
       return 0;
     }
-    case "tags edit": {
-      expect(1);
-      const notes = editTag(root, positionals[0], values);
+  ),
+  "tags edit": repoCommand(
+    { covers: { type: "string" }, add: { type: "string" }, remove: { type: "string" } },
+    ({ command, root, values, positionals, io }) => {
+      expectArgs(command, positionals, 1);
+      const notes = Vocabulary.load(root).edit(positionals[0], {
+        covers: values.covers,
+        add: values.add,
+        remove: values.remove
+      });
       io.out(`edited tag ${positionals[0]}`);
       notes.forEach((n) => io.out(`  note: ${n}`));
       return 0;
     }
-    case "tags merge": {
-      expect(2);
-      const { retagged, renamed } = mergeTag(root, positionals[0], positionals[1]);
-      io.out(`${renamed ? "renamed" : "merged"} ${positionals[0]} into ${positionals[1]}; ${retagged} record(s) retagged`);
-      return 0;
-    }
-    case "tags remove": {
-      expect(1);
-      removeTag(root, positionals[0]);
-      io.out(`removed tag ${positionals[0]}`);
-      return 0;
-    }
+  ),
+  "tags merge": repoCommand({}, ({ command, root, positionals, io }) => {
+    expectArgs(command, positionals, 2);
+    const { retagged, renamed } = new RecordRepository(root).mergeTag(positionals[0], positionals[1]);
+    io.out(
+      `${renamed ? "renamed" : "merged"} ${positionals[0]} into ${positionals[1]}; ${retagged} record(s) retagged`
+    );
+    return 0;
+  }),
+  "tags remove": repoCommand({}, ({ command, root, positionals, io }) => {
+    expectArgs(command, positionals, 1);
+    new RecordRepository(root).removeTag(positionals[0]);
+    io.out(`removed tag ${positionals[0]}`);
+    return 0;
+  })
+};
+function isStandaloneCommand(name) {
+  return Object.prototype.hasOwnProperty.call(STANDALONE_COMMANDS, name);
+}
+function isRepoCommand(name) {
+  return Object.prototype.hasOwnProperty.call(REPO_COMMANDS, name);
+}
+function isCommand(name) {
+  return isStandaloneCommand(name) || isRepoCommand(name);
+}
+function dispatch(command, args, io) {
+  if (isStandaloneCommand(command)) {
+    return STANDALONE_COMMANDS[command](command, args, io);
   }
-  throw new CliError(`Unknown command: ${command}`, 2);
+  return REPO_COMMANDS[command](command, args, io);
 }
 
-// src/cli/index.mjs
-var HOOK_EVENTS = /* @__PURE__ */ new Set(["session-start", "pre-edit", "post-read", "pre-invocation", "stop"]);
-var HOOK_HARNESSES = { claude: main2, agy: main };
-var OPTIONS = {
-  list: { tag: { type: "string", multiple: true }, status: { type: "string" } },
-  search: { tag: { type: "string", multiple: true }, status: { type: "string" } },
-  for: { diff: { type: "string" }, markdown: { type: "boolean" }, "link-base": { type: "string" } },
-  show: {},
-  refs: {},
-  new: { tags: { type: "string" }, status: { type: "string" }, supersedes: { type: "string" } },
-  supersede: {},
-  set: {
-    tags: { type: "string" },
-    scope: { type: "string", multiple: true },
-    exemplar: { type: "string", multiple: true },
-    "no-exemplars": { type: "boolean" }
-  },
-  deprecate: { reason: { type: "string" } },
-  resolve: {},
-  lint: { base: { type: "string" } },
-  comments: { diff: { type: "string" }, why: { type: "boolean" } },
-  init: {},
-  repos: {},
-  "tags list": {},
-  "tags suggest": {},
-  "tags add": { covers: { type: "string" }, keywords: { type: "string" } },
-  "tags edit": { covers: { type: "string" }, add: { type: "string" }, remove: { type: "string" } },
-  "tags merge": {},
-  "tags remove": {}
-};
+// src/cli/index.ts
+function errorMessage(err) {
+  return err instanceof Error ? err.message : String(err);
+}
+function isExistingDirectory(path) {
+  try {
+    return statSync6(path).isDirectory();
+  } catch {
+    return false;
+  }
+}
 function run(argv, io) {
   if (argv[0] === "-C") {
-    const dir = argv[1] === void 0 ? "" : resolvePath3(io.cwd, argv[1]);
-    if (!dir || !existsSync13(dir)) {
+    if (!argv[1]) {
+      io.err(`-C needs an existing directory
+
+${USAGE}`);
+      return 2;
+    }
+    const dir = resolvePath3(io.cwd, argv[1]);
+    if (!isExistingDirectory(dir)) {
       io.err(`-C needs an existing directory
 
 ${USAGE}`);
@@ -12477,7 +13073,7 @@ ${USAGE}`);
   let [command, ...rest] = argv;
   if (command === "tags") {
     const sub = rest[0] === void 0 || rest[0].startsWith("-") ? "list" : rest.shift();
-    command = `tags ${sub}`;
+    command = `tags ${sub ?? "list"}`;
   }
   if (!command) {
     io.err(USAGE);
@@ -12487,67 +13083,55 @@ ${USAGE}`);
     io.out(USAGE);
     return 0;
   }
-  const options = OPTIONS[command];
-  if (!options) {
+  if (!isCommand(command)) {
     io.err(`Unknown command: ${command}
 
 ${USAGE}`);
     return 2;
   }
-  let args;
   try {
-    args = parseArgs({ args: rest, options, allowPositionals: true, strict: true });
-  } catch (e) {
-    io.err(`${/** @type {Error} */
-    e.message}
+    return dispatch(command, rest, io);
+  } catch (err) {
+    if (err instanceof CliError) {
+      io.err(err.exitCode === 2 ? `${err.message}
 
-${USAGE}`);
-    return 2;
-  }
-  try {
-    return dispatch(command, args.values, args.positionals, io);
-  } catch (e) {
-    if (e instanceof CliError) {
-      io.err(e.code === 2 ? `${e.message}
-
-${USAGE}` : e.message);
-      return e.code;
+${USAGE}` : err.message);
+      return err.exitCode;
     }
-    throw e;
+    throw err;
   }
 }
-function runHookCommand(hookArgs) {
-  let parsed;
+function runHookCli(hookArgs) {
+  let event = "";
+  let harness = "claude";
   try {
-    parsed = parseArgs({
-      args: hookArgs,
+    const parsed = parseArgs2({
+      args: [...hookArgs],
       options: { harness: { type: "string", default: "claude" } },
       allowPositionals: true,
       strict: true
     });
-  } catch (e) {
-    process.stderr.write(`${/** @type {Error} */
-    e.message}
+    event = parsed.positionals[0] ?? "";
+    harness = typeof parsed.values.harness === "string" ? parsed.values.harness : "claude";
+  } catch (err) {
+    process.stderr.write(`${errorMessage(err)}
 `);
     process.exitCode = 1;
     return;
   }
-  const event = parsed.positionals[0] ?? "";
-  const harness = parsed.values.harness ?? "claude";
-  if (!HOOK_EVENTS.has(event)) {
-    process.stderr.write(`Unknown hook "${event}"; expected one of: ${[...HOOK_EVENTS].join(", ")}
+  if (!isHookEvent(event)) {
+    process.stderr.write(`Unknown hook "${event}"; expected one of: ${HOOK_EVENTS.join(", ")}
 `);
     process.exitCode = 1;
     return;
   }
-  const handler = HOOK_HARNESSES[harness];
-  if (!handler) {
-    process.stderr.write(`Unknown harness "${harness}"; expected one of: ${Object.keys(HOOK_HARNESSES).join(", ")}
+  if (!isHarnessName(harness)) {
+    process.stderr.write(`Unknown harness "${harness}"; expected one of: ${HARNESS_NAMES.join(", ")}
 `);
     process.exitCode = 1;
     return;
   }
-  handler(event);
+  createHarnessAdapter(harness).runFromStdin(event);
 }
 function isMain() {
   if (!process.argv[1]) return false;
@@ -12566,7 +13150,7 @@ if (isMain()) {
       err: (line) => process.stderr.write(line + "\n")
     });
   } else {
-    runHookCommand(args.slice(1));
+    runHookCli(args.slice(1));
   }
 }
 export {

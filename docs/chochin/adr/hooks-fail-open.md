@@ -4,12 +4,12 @@ date: 2026-11-29
 tags: [hooks]
 scope:
   - src/hooks/adapters/**
-  - src/core/fs.mjs
-  - src/hooks/state.mjs
+  - src/core/fs.ts
+  - src/hooks/state.ts
 exemplars:
-  - {path: src/hooks/adapters/agy.mjs, symbol: agyNoopOutput}
-  - {path: src/hooks/adapters/claude.mjs, symbol: main}
-  - {path: src/core/fs.mjs, symbol: readTextFile}
+  - {path: src/hooks/adapters/base.ts, symbol: runFromStdin}
+  - {path: src/hooks/adapters/agy.ts, symbol: AgyAdapter}
+  - {path: src/core/fs.ts, symbol: readTextFile}
 supersedes: []
 superseded-by: null
 ---
@@ -34,8 +34,8 @@ Every hook adapter catches all runtime errors, exits 0, and emits harness-valid 
 ## Consequences
 
 - Hook bugs surface in tests and explicit `chochin lint` runs rather than halting live sessions.
-- `withSession` throws on lock timeout so the outer adapter catches it and fails open without performing unlocked writes.
+- `FileSessionStore.update` throws on lock timeout so the outer `BaseHarnessAdapter.runFromStdin` catches it and fails open without performing unlocked writes.
 
 ## Reuse
 
-Wrap every new harness adapter entrypoint in a fail-open `try/catch` returning that harness's no-op output (`agyNoopOutput` in `src/hooks/adapters/agy.mjs`; silent exit 0 in `src/hooks/adapters/claude.mjs`). Use `readTextFile` in `src/core/fs.mjs` for TOCTOU-safe file reads.
+Extend `BaseHarnessAdapter` in `src/hooks/adapters/base.ts` (whose `runFromStdin` enforces fail-open error handling and emits each adapter's `noop(event)` output — `AgyAdapter.noop` in `src/hooks/adapters/agy.ts`; empty string in `ClaudeAdapter.noop` in `src/hooks/adapters/claude.ts`). Use `readTextFile` in `src/core/fs.ts` for TOCTOU-safe file reads.

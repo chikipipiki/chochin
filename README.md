@@ -1,51 +1,27 @@
 # chochin
 
-Architecture decision records kept in the repo, for people and coding agents. A CLI writes and checks the
-records; a cross-harness plugin (Claude Code and Antigravity `agy`) briefs agents on the decisions and
-path-scoped rules behind the files they read and edit.
+Just-in-time, path-scoped ADR and rule briefings for coding agents (Claude Code, Antigravity `agy`, and CLI).
 
-- **Session start:** the agent is told which repos keep records, how to invoke the `chochin` CLI, and to
-  search records before introducing a mechanism.
-- **Briefings:** after an agent reads a file, the records that apply to it (by `scope` glob or by an
-  `ADR <slug>:` pointer in the file) and matching path-scoped rules are injected, each once per agent, with
-  repo-relative paths so the agent can read full records directly.
-- **Pre-edit pause:** the first edit to a file under a record the agent hasn't seen is held once, with the
-  records as the reason.
-- **Stop check:** before the agent hands back, `chochin lint` runs, and long comments near its changes are
-  flagged for classifying (when the repo turns that check on).
+- **Session start:** tells the agent which repos track decisions, how to run `chochin`, and to search records before introducing new mechanisms.
+- **Read briefings:** injects matching ADRs (by `scope` glob or in-code `ADR <slug>:` marker) and path-scoped rules once per agent, with repo-relative paths for direct reading.
+- **Pre-edit safety net:** pauses the first edit to a file covered by an unseen ADR once, then lets the agent proceed.
+- **Handover check (`Stop`):** runs `chochin lint` and optional near-change long-comment checks before an agent finishes on a dirty repo.
 
-## Getting started
+## Documentation
 
-Needs Node 18+ and git. The single plugin package at `plugins/chochin/` ships manifests for both Claude Code
-(`.claude-plugin/plugin.json`) and Antigravity CLI `agy` (`.antigravity-plugin/plugin.json` + `hooks.json`),
-with no per-repo vendoring required. Run `npx chochin lint` in CI (or `node plugins/chochin/lib/chochin.mjs lint`
-from this repo).
+| Doc | What's inside |
+|---|---|
+| [docs/configuration.md](docs/configuration.md) | Getting started, `.chochin.yaml` settings reference, plugin skills (`chochin-init`, `chochin-maintain`), and local development commands. |
+| [docs/architecture.md](docs/architecture.md) | Layered codebase mindmap, module/class inventory, inline & deferred hook sequence diagrams, session locking, and extension cookbook. |
+| [docs/chochin/adr/](docs/chochin/adr/) | Chochin's own Architecture Decision Records (governed by [docs/chochin/tags.yaml](docs/chochin/tags.yaml)). |
+| [plugins/chochin/](plugins/chochin/) | Single zero-install plugin package (Claude Code + Antigravity manifests, `hooks.json`, skills, and `lib/chochin.mjs`). |
 
-## Settings
-
-All optional, in `.chochin.yaml`:
-
-| Setting | Default | |
-|---|---|---|
-| `records` | `docs/chochin/adr` | Where the ADR `.md` records live. |
-| `tags` | `docs/chochin/tags.yaml` | Where the tag vocabulary lives (defaults to `<records>/tags.yaml` when only `records` is set). |
-| `marker` | `ADR` | The word in code pointers: `// ADR <slug>: why`. |
-| `skip` | none | Folders or files whose markers and comments are ignored, such as generated code. `.chochin.yaml` and the tags file are always ignored. |
-| `comments` | off | The long-comment check; the block being present turns it on. |
-| `comments.rule` | none | The prose on how to classify a flagged comment; named in the message. |
-| `comments.max-lines` | `2` | A comment block longer than this is flagged. |
-| `comments.near` | `13` | Blocks within this many lines of a change are flagged too. |
-| `comments.why-tag` | `WHY:` | A block starting with it is a kept local why, skipped when only near a change. |
-| `comments.exempt` | none | Comment starts that never count. API docs, shebangs and tool directives never do. |
-
-`chochin lint` reports a bad setting by name. `chochin help` lists every command.
-
-## Working on chochin
-
-Developing needs Node 20+ (the tests run on vitest 4); CI also runs the built bundle on Node 18.
+## Quick Commands
 
 ```sh
-npm ci
-npm test
-npm run build    # writes plugins/chochin/lib/chochin.mjs; commit it, CI fails when it's stale
+# Validate ADRs in CI or locally (Node 18+)
+npx chochin lint
+
+# Development (Node 20+)
+npm ci && npm run typecheck && npm test
 ```

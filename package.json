@@ -2,7 +2,7 @@
   "name": "chochin",
   "version": "0.1.0",
   "private": true,
-  "description": "Deterministic, path-scoped ADR and scoped-rule injection for coding agents.",
+  "description": "Just-in-time, path-scoped ADR and rule briefings for coding agents (Claude Code, Antigravity, CLI).",
   "repository": {
     "type": "git",
     "url": "https://github.com/chikipipiki/chochin.git"
@@ -19,15 +19,21 @@
     "README.md"
   ],
   "scripts": {
-    "test": "vitest run",
-    "build": "node scripts/build.mjs"
+    "typecheck": "tsc --noEmit",
+    "build": "tsx scripts/build.ts",
+    "test:unit": "vitest run test/unit",
+    "test:functional": "npm run build && vitest run test/functional",
+    "test": "npm run build && vitest run"
   },
   "dependencies": {
     "picomatch": "^4.0.7",
     "yaml": "^2.9.0"
   },
   "devDependencies": {
+    "@types/node": "^26.6.11",
     "esbuild": "^0.25.12",
+    "tsx": "^4.23.15",
+    "typescript": "^7.0.2",
     "vitest": "^4.1.11"
   }
 }

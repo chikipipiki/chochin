@@ -3,14 +3,14 @@ status: accepted
 date: 2026-11-29
 tags: [records]
 scope:
-  - src/core/config.mjs
-  - src/records/model.mjs
-  - src/records/store.mjs
-  - src/records/lint.mjs
+  - src/core/config.ts
+  - src/records/record.ts
+  - src/records/repository.ts
+  - src/records/lint.ts
 exemplars:
-  - {path: src/core/config.mjs, symbol: DEFAULT_RECORDS}
-  - {path: src/vocab/stem.mjs, symbol: SLUG_RE}
-  - {path: src/records/lint.mjs, symbol: lintAgainstBase}
+  - {path: src/core/config.ts, symbol: DEFAULT_RECORDS}
+  - {path: src/vocab/stem.ts, symbol: SLUG_RE}
+  - {path: src/records/lint.ts, symbol: lintAgainstBase}
 supersedes: []
 superseded-by: null
 ---
@@ -35,8 +35,8 @@ By default, records live under `docs/chochin/adr/<slug>.md` with a sibling `docs
 ## Consequences
 
 - `chochin lint --base <ref>` flags deleted or renamed slugs; changing a settled decision means superseding it.
-- Because `tags.yaml` sits outside `docs/chochin/adr/`, `isScanned` in `src/scan/markers.mjs` explicitly excludes `tagsFile(root)` alongside `recordDir(root)`.
+- Because `tags.yaml` sits outside `docs/chochin/adr/`, `isScanned` in `src/scan/markers.ts` explicitly excludes `tagsFile(root)` alongside `recordDir(root)`.
 
 ## Reuse
 
-Use `DEFAULT_RECORDS`, `DEFAULT_TAGS`, `recordDir()`, and `tagsFile()` in `src/core/config.mjs`, and validate slugs with `SLUG_RE` in `src/vocab/stem.mjs`. Do not add auto-numbering or a slug rename command.
+Use `DEFAULT_RECORDS`, `DEFAULT_TAGS`, `recordDir()`, and `tagsFile()` in `src/core/config.ts`, `AdrRecord` in `src/records/record.ts`, `RecordRepository` in `src/records/repository.ts`, and validate slugs with `SLUG_RE` in `src/vocab/stem.ts`. Do not add auto-numbering or a slug rename command.

@@ -1,7 +1,7 @@
 {
   "name": "chochin",
   "version": "0.1.0",
-  "description": "Deterministic, path-scoped ADR and scoped-rule injection for coding agents.",
+  "description": "Just-in-time, path-scoped ADR and rule briefings for coding agents (Claude Code, Antigravity, CLI).",
   "author": { "name": "chikipipiki" },
   "hooks": {
     "SessionStart": [
