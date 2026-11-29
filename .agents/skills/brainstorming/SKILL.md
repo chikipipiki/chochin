@@ -81,10 +81,10 @@ A proposal is four things, in this order:
 4. The question that turns it into a decision.
 
 ```
-"I'd extend EffectiveAclResolver rather than add a second resolver — the edge
-already pulls through it, so this stays one call site instead of two paths to
-keep in sync. The alternative is a separate publish-time resolver, which
-decouples them but doubles the ACL surface. Extend it?"
+"I'd extend the existing RateLimiter rather than add a second middleware —
+all API routes already pass through it, so limits stay enforced in one place.
+The alternative is a separate per-endpoint limiter, which isolates config but
+splits quota tracking across two code paths. Extend it?"
 ```
 
 The user can redirect. A survey of every option with no opinion pushes the decision back onto them.

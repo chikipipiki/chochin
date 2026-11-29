@@ -125,12 +125,12 @@ skips a word that already finds the tag.
 
 ## Writing the sections
 
-- **The title** states the rule ("Server-synced data lives in the query cache; stores hold only an editor's
-  working copy"), not the topic ("Server state"). An undecided record's title is its question.
+- **The title** states the rule ("API responses live in the query cache; client stores hold only unsaved
+  form state"), not the topic ("Server state"). An undecided record's title is its question.
 - **Current state** (undecided) has one bullet per option the code follows, each naming the files that follow
   it. When the record is resolved, the bullets of the options that lost are the migration list.
 - **Decision** states only what was decided, in one or two sentences someone can apply. If you inferred
-  more ("so the edge must move too"), that's a question for the user, not a sentence in the record.
+  more ("so the worker must retry too"), that's a question for the user, not a sentence in the record.
 - **Why** gives the reasons the user gave or the code shows; each rejected alternative gets one line. A
   reason the user didn't give and the code doesn't show is yours: name it as yours in your handover.
 - **Consequences** says what follows, including the costs.
@@ -140,7 +140,7 @@ skips a word that already finds the tag.
   its path is in scope.
 - **Write the present.** No ticket numbers (`PROJ-123`), commit hashes, dates or "before X / used to". A
   design that was replaced goes in Why as a rejected alternative, in the present tense ("Rejected: a shared
-  `/internal` with an nginx regex: every new route needs another regex fix").
+  regex router: every new endpoint needs another regex rule").
 
 ## The record is the one place
 
@@ -158,7 +158,7 @@ seen. An accepted record is a constraint: follow it, or stop and ask (flow 2). L
 turn mean flow 5, or a section left empty.
 
 An undecided record is an open question. A change that builds one of its options settles it, even when the
-request names only the outcome ("make applying a theme update the pages", not "republish every page"). Stop
+request names only the outcome ("make changing a plan update quotas", not "recalculate every account"). Stop
 before writing code: lay out the options as they apply to the request, recommend one, and ask. On a yes,
 resolve it (flow 3), then build. Never edit the record to describe the option you're building; a decision
 goes through `resolve`.

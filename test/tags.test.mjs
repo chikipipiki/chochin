@@ -20,8 +20,8 @@ describe("tags", () => {
     expect(out.split("\n")).toEqual([
       "access-control  [0]  who may do what  (keywords: acl, jwt)",
       "api  [0]  HTTP surfaces  (keywords: endpoint, route)",
-      "auth  [1]  who the caller is  (keywords: jwt, token, platform-key)",
-      "blocks  [0]  blocks  (keywords: block, catalog)",
+      "auth  [1]  who the caller is  (keywords: jwt, token, client-key)",
+      "batching  [0]  background jobs  (keywords: batch, export)",
     ])
   })
 
@@ -34,10 +34,10 @@ describe("tags suggest", () => {
   it("ranks tags by matched words, and matches a hyphenated keyword across a space", () => {
     const r = repo().write(
       "docs/adr/a.md",
-      record({ decision: "The pipeline sends the platform key; a JWT token is refused at this route." }),
+      record({ decision: "The pipeline sends the client key; a JWT token is refused at this route." }),
     )
     expect(r.cli("tags", "suggest", "a").out.split("\n")).toEqual([
-      "auth  3  jwt, token, platform-key",
+      "auth  3  jwt, token, client-key",
       "    covers: who the caller is",
       "access-control  1  jwt",
       "    covers: who may do what",
@@ -47,7 +47,7 @@ describe("tags suggest", () => {
   })
 
   it("matches whole words only", () => {
-    const r = repo().write("docs/adr/a.md", record({ decision: "Blocked tokens. Then more." }))
+    const r = repo().write("docs/adr/a.md", record({ decision: "Batched tokens. Then more." }))
     expect(r.cli("tags", "suggest", "a").out).toBe("No tag matches; add one with chochin tags add.")
   })
 
@@ -65,7 +65,7 @@ describe("tags add", () => {
     const text = r.read("docs/adr/tags.yaml")
     expect(text.startsWith("# vocabulary\n")).toBe(true)
     expect(text).toContain('caching:\n  covers: "what is cached: where"\n  keywords:\n    - cdn\n    - jwt\n')
-    expect(text.indexOf("blocks:")).toBeLessThan(text.indexOf("caching:"))
+    expect(text.indexOf("batching:")).toBeLessThan(text.indexOf("caching:"))
     expect(r.cli("lint").err).not.toContain("error")
   })
 
@@ -96,7 +96,7 @@ describe("tags edit", () => {
     expect(r.cli("tags", "edit", "api", "--add", "cors,openapi").code).toBe(0)
     const text = r.read("docs/adr/tags.yaml")
     expect(text).toContain("api:\n  covers: HTTP surfaces\n  keywords:\n    - cors\n    - endpoint\n    - openapi\n    - route\n")
-    expect(text).toContain("auth:\n  covers: who the caller is\n  keywords:\n    - jwt\n    - platform-key\n    - token\n")
+    expect(text).toContain("auth:\n  covers: who the caller is\n  keywords:\n    - client-key\n    - jwt\n    - token\n")
   })
 
   it("skips a word that already finds the tag, plural included, and says so", () => {
@@ -104,7 +104,7 @@ describe("tags edit", () => {
     const { code, out } = r.cli("tags", "edit", "auth", "--add", "tokens,idp")
     expect(code).toBe(0)
     expect(out).toContain('note: "tokens" already finds auth; not added')
-    expect(r.read("docs/adr/tags.yaml")).toContain("keywords:\n    - idp\n    - jwt\n    - platform-key\n    - token\n")
+    expect(r.read("docs/adr/tags.yaml")).toContain("keywords:\n    - client-key\n    - idp\n    - jwt\n    - token\n")
   })
 
   it("refuses a generic word", () => {
@@ -124,18 +124,18 @@ describe("tags edit", () => {
 describe("tags merge", () => {
   it("retags records and folds keywords plus the old name into the target", () => {
     const r = repo()
-      .write("docs/adr/one.md", record({ tags: ["blocks", "api"] }))
+      .write("docs/adr/one.md", record({ tags: ["batching", "api"] }))
       .write("docs/adr/both.md", record({ tags: ["api", "auth"] }))
       .write("docs/adr/other.md", record({ tags: ["access-control"] }))
     const { code, out } = r.cli("tags", "merge", "api", "auth")
     expect(code).toBe(0)
     expect(out).toBe("merged api into auth; 2 record(s) retagged")
-    expect(r.read("docs/adr/one.md")).toContain("tags: [blocks, auth]")
+    expect(r.read("docs/adr/one.md")).toContain("tags: [batching, auth]")
     expect(r.read("docs/adr/both.md")).toContain("tags: [auth]")
     const vocab = r.read("docs/adr/tags.yaml")
     expect(vocab).not.toMatch(/^api:/m)
     expect(vocab).toContain(
-      "auth:\n  covers: who the caller is\n  keywords:\n    - api\n    - endpoint\n    - jwt\n    - platform-key\n    - route\n    - token\n",
+      "auth:\n  covers: who the caller is\n  keywords:\n    - api\n    - client-key\n    - endpoint\n    - jwt\n    - route\n    - token\n",
     )
     expect(r.cli("lint").err).not.toContain("error")
   })
@@ -156,16 +156,16 @@ describe("tags remove", () => {
   it("removes an unused tag and refuses a used one", () => {
     const r = repo().write("docs/adr/one.md", record({ tags: ["api"] }))
     expect(r.cli("tags", "remove", "api").code).toBe(1)
-    expect(r.cli("tags", "remove", "blocks").code).toBe(0)
-    expect(r.read("docs/adr/tags.yaml")).not.toContain("blocks:")
+    expect(r.cli("tags", "remove", "batching").code).toBe(0)
+    expect(r.read("docs/adr/tags.yaml")).not.toContain("batching:")
   })
 })
 
 describe("search through tags", () => {
   it("scores a keyword like a Decision hit, below a title hit, and says which tag", () => {
     const r = repo()
-      .write("docs/adr/in-title.md", record({ tags: ["blocks"], date: "2026-01-01", title: "JWT rules" }))
-      .write("docs/adr/in-decision.md", record({ tags: ["blocks"], date: "2026-08-15", decision: "Validate the JWT here. More." }))
+      .write("docs/adr/in-title.md", record({ tags: ["batching"], date: "2026-01-01", title: "JWT rules" }))
+      .write("docs/adr/in-decision.md", record({ tags: ["batching"], date: "2026-08-15", decision: "Validate the JWT here. More." }))
       .write("docs/adr/via-auth.md", record({ tags: ["auth"], date: "2026-09-01" }))
       .write("docs/adr/via-acl.md", record({ tags: ["access-control"], date: "2026-08-01" }))
       .write("docs/adr/unrelated.md", record({ tags: ["api"] }))
@@ -183,10 +183,10 @@ describe("search through tags", () => {
   })
 
   it("matches -ed and -ing forms against the base keyword", () => {
-    const r = repo().write("docs/adr/via-api.md", record({ tags: ["api"] })).write("docs/adr/via-blocks.md", record({ tags: ["blocks"] }))
+    const r = repo().write("docs/adr/via-api.md", record({ tags: ["api"] })).write("docs/adr/via-batching.md", record({ tags: ["batching"] }))
     expect(r.cli("search", "routed").out.split("\n")[0]).toBe("via-api  [accepted]  A title — Do the thing.  (via tag api)")
-    expect(r.cli("search", "cataloging").out.split("\n")[0]).toBe("via-blocks  [accepted]  A title — Do the thing.  (via tag blocks)")
-    expect(r.cli("search", "blocked").out.split("\n")[0]).toBe("via-blocks  [accepted]  A title — Do the thing.  (via tag blocks)")
+    expect(r.cli("search", "exporting").out.split("\n")[0]).toBe("via-batching  [accepted]  A title — Do the thing.  (via tag batching)")
+    expect(r.cli("search", "batched").out.split("\n")[0]).toBe("via-batching  [accepted]  A title — Do the thing.  (via tag batching)")
     expect(r.cli("tags", "edit", "api", "--add", "routing").out).toContain('note: "routing" already finds api; not added')
   })
 

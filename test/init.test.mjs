@@ -132,14 +132,14 @@ function cli(argv, cwd) {
   return { code, out, err }
 }
 
-/** A context folder: itself a git repo, holding product repos under repos/. */
+/** A context folder: itself a git repo, holding sub-repos under repos/. */
 function contextRepo() {
   const root = gitRepo()
-  for (const name of ["repos/billing", "repos/cms"]) {
+  for (const name of ["repos/billing", "repos/web"]) {
     mkdirSync(join(root, name), { recursive: true })
     execFileSync("git", ["init", "-q"], { cwd: join(root, name) })
   }
-  writeFileSync(join(root, "repos/cms/.chochin.yaml"), "")
+  writeFileSync(join(root, "repos/web/.chochin.yaml"), "")
   return root
 }
 
@@ -148,7 +148,7 @@ describe("repos", () => {
     const root = contextRepo()
     expect(cli(["repos"], root).out).toEqual([
       "1. repos/billing  not set up",
-      "2. repos/cms      uses chochin",
+      "2. repos/web      uses chochin",
       "3. .              not set up  (this folder's repo)",
     ])
   })
@@ -178,11 +178,11 @@ describe("repos", () => {
 describe("init with folders", () => {
   it("sets up each folder's repo, and says what follows once", () => {
     const root = contextRepo()
-    const { code, out } = cli(["init", "repos/billing", "repos/cms"], root)
+    const { code, out } = cli(["init", "repos/billing", "repos/web"], root)
     expect(code).toBe(0)
     expect(out.filter((l) => l.startsWith("Setting up chochin in "))).toEqual([
       `Setting up chochin in ${join(root, "repos/billing")}:`,
-      `Setting up chochin in ${join(root, "repos/cms")}:`,
+      `Setting up chochin in ${join(root, "repos/web")}:`,
     ])
     expect(out.filter((l) => l === "Next:")).toHaveLength(1)
     expect(existsSync(join(root, "repos/billing/tools/chochin.mjs"))).toBe(true)
@@ -191,7 +191,7 @@ describe("init with folders", () => {
 
   it("gives the folder only its session settings, the nudge running a repo it set up", () => {
     const root = contextRepo()
-    const { out } = cli(["init", "repos/billing", "repos/cms"], root)
+    const { out } = cli(["init", "repos/billing", "repos/web"], root)
     expect(out).toContain(`Sessions started in ${root}:`)
     expect(out).toContain("  updated .claude/settings.json (Bash(chochin:*) allowed, install nudge added)")
     const settings = JSON.parse(read(root, ".claude/settings.json"))
@@ -212,9 +212,9 @@ describe("init with folders", () => {
 
   it.skipIf(process.platform === "win32")("gives a folder a nudge that says nothing when the repo's copy is missing", () => {
     const root = contextRepo()
-    cli(["init", "repos/cms"], root)
+    cli(["init", "repos/web"], root)
     const { command } = JSON.parse(read(root, ".claude/settings.json")).hooks.SessionStart[0].hooks[0]
-    rmSync(join(root, "repos/cms/tools"), { recursive: true })
+    rmSync(join(root, "repos/web/tools"), { recursive: true })
     const out = execFileSync("sh", ["-c", command], { input: "{}", encoding: "utf8", env: { ...process.env, CLAUDE_PROJECT_DIR: root } })
     expect(out).toBe("")
   })
@@ -235,15 +235,15 @@ describe("init with folders", () => {
   it("points the folder's nudge at a repo it sets up now, when run again", () => {
     const root = contextRepo()
     cli(["init", "repos/billing"], root)
-    expect(cli(["init", "repos/cms"], root).out).toContain(
-      "  updated .claude/settings.json (install nudge now runs repos/cms/tools/chochin.mjs)",
+    expect(cli(["init", "repos/web"], root).out).toContain(
+      "  updated .claude/settings.json (install nudge now runs repos/web/tools/chochin.mjs)",
     )
     expect(JSON.parse(read(root, ".claude/settings.json")).hooks.SessionStart).toHaveLength(1)
   })
 
   it("leaves the folder's settings to the repo's own when the folder's repo is picked too", () => {
     const root = contextRepo()
-    const { out } = cli(["init", ".", "repos/cms"], root)
+    const { out } = cli(["init", ".", "repos/web"], root)
     expect(out.some((l) => l.startsWith("Sessions started in "))).toBe(false)
     expect(JSON.parse(read(root, ".claude/settings.json")).hooks.SessionStart[0].hooks[0].command).toBe(NUDGE)
   })

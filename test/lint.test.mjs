@@ -80,13 +80,13 @@ describe("tags", () => {
     expect(messages(r).errors).toEqual(['unknown tag "jwt"; it is a keyword of: access-control, auth'])
   })
 
-  it.each([[[]], [["api", "auth", "blocks", "access-control"]]])("errors on %j tags", (tags) => {
+  it.each([[[]], [["api", "auth", "batching", "access-control"]]])("errors on %j tags", (tags) => {
     const r = repo().write("docs/adr/a.md", record({ tags }))
     expect(messages(r).errors).toEqual([`needs 1–3 tags, has ${tags.length}`])
   })
 
   it("warns on a tag no record uses", () => {
-    const r = repo().write("docs/adr/a.md", record({ tags: ["api", "auth", "blocks"] }))
+    const r = repo().write("docs/adr/a.md", record({ tags: ["api", "auth", "batching"] }))
     expect(lint(r.root).warnings.map((w) => w.message)).toEqual(["tag access-control is used by no record"])
   })
 

@@ -34,9 +34,9 @@ status: accepted          # accepted | undecided | superseded | deprecated
 date: 2026-10-01          # the day the record was written
 tags: [api-design, auth]  # 1–3, from tags.yaml
 scope:                    # path globs over repo files; required unless undecided
-  - src/api/provisioning/**
+  - src/api/orders/**
 exemplars:                # 0–3 pieces of canonical code to copy, not an inventory
-  - {path: src/api/provisioning/blocks.ts, symbol: deleteBlock}
+  - {path: src/api/orders/handler.ts, symbol: cancelOrder}
 supersedes: []
 superseded-by: null
 ---

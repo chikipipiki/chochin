@@ -45,16 +45,16 @@ describe("set", () => {
   it("replaces tags, scope and exemplars, keeping other fields and the body", () => {
     const r = repo().write(
       "docs/adr/a.md",
-      record({ extraFm: "# a comment\nsupersedes: []", decision: "Each block checks the token. Then more." }),
+      record({ extraFm: "# a comment\nsupersedes: []", decision: "Each batch checks the token. Then more." }),
     )
     const { code, out } = r.cli(
-      "set", "a", "--tags", "auth,blocks", "--scope", "src/**", "--scope", "src/*.cs",
+      "set", "a", "--tags", "auth,batching", "--scope", "src/**", "--scope", "src/*.cs",
       "--exemplar", "src/service.cs#DeleteAsync", "--exemplar", "src/service.cs",
     )
     expect(code).toBe(0)
     expect(out.split("\n").at(-1)).toBe("a: set tags, scope, exemplars")
     const text = r.read("docs/adr/a.md")
-    expect(text).toContain("tags: [auth, blocks]")
+    expect(text).toContain("tags: [auth, batching]")
     expect(text).toContain("scope:\n  - src/**\n  - src/*.cs\n")
     expect(text).toContain("exemplars:\n  - {path: src/service.cs, symbol: DeleteAsync}\n  - {path: src/service.cs}\n")
     expect(text).toContain("# a comment\nsupersedes: []")
@@ -129,7 +129,7 @@ describe("set", () => {
 
   it("refuses more than 3 tags and needs a field", () => {
     const r = repo().write("docs/adr/a.md", record())
-    expect(r.cli("set", "a", "--tags", "api,auth,blocks,access-control").code).toBe(1)
+    expect(r.cli("set", "a", "--tags", "api,auth,batching,access-control").code).toBe(1)
     expect(r.cli("set", "a").code).toBe(2)
     expect(r.cli("set", "a", "--exemplar", "src/service.cs", "--no-exemplars").code).toBe(2)
     expect(r.cli("set", "missing", "--tags", "api").code).toBe(1)

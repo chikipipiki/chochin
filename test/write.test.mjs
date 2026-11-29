@@ -20,16 +20,16 @@ function fillIn(text) {
 describe("new", () => {
   it.each(["accepted", "undecided"])("writes a %s template that lints once filled in", (status) => {
     const r = repo()
-    const { code, out } = r.cli("new", "edge-caching", "--status", status)
+    const { code, out } = r.cli("new", "response-caching", "--status", status)
     expect(code).toBe(0)
-    expect(out).toBe("docs/adr/edge-caching.md")
+    expect(out).toBe("docs/adr/response-caching.md")
     const text = r.read(out)
     expect(text).toContain(`status: ${status}\ndate: 2026-10-02\ntags: []`)
-    expect(text).toContain("# Edge caching")
+    expect(text).toContain("# Response caching")
     expect(r.cli("lint").code).toBe(1)
     r.write(out, fillIn(text))
     expect(r.cli("lint").code).toBe(1)
-    expect(r.cli("set", "edge-caching", "--tags", "api").code).toBe(0)
+    expect(r.cli("set", "response-caching", "--tags", "api").code).toBe(0)
     const after = r.cli("lint")
     expect(after.code).toBe(0)
     expect(after.err).not.toContain("error")
@@ -47,14 +47,14 @@ describe("new", () => {
 
   it("names the records its slug's words already find", () => {
     const r = repo()
-      .write("docs/adr/cache-rule.md", record({ title: "Pages are cached at the edge" }))
+      .write("docs/adr/cache-rule.md", record({ title: "Query responses are cached" }))
       .write("docs/adr/other.md", record({ title: "Something else" }))
-    const { code, out } = r.cli("new", "edge-caching-of-pages")
+    const { code, out } = r.cli("new", "response-caching-of-queries")
     expect(code).toBe(0)
     expect(out.split("\n")).toEqual([
-      "docs/adr/edge-caching-of-pages.md",
+      "docs/adr/response-caching-of-queries.md",
       "Records that may already cover this; use or supersede one rather than add a second:",
-      "  cache-rule  [accepted]  Pages are cached at the edge — Do the thing.",
+      "  cache-rule  [accepted]  Query responses are cached — Do the thing.",
     ])
   })
 

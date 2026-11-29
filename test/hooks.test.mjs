@@ -374,12 +374,12 @@ describe("session-start hook", () => {
   it("in a directory holding ADR repos, lists them, through symlinks", () => {
     const context = stateDir()
     mkdirSync(join(context, "repos"))
-    symlinkSync(repo().root, join(context, "repos/cms"))
+    symlinkSync(repo().root, join(context, "repos/web"))
     mkdirSync(join(context, "repos/plain"))
     const line = sessionLine(reposAt(context))
     expect(line.split("\n").slice(0, 2)).toEqual([
       "These repos keep their architecture decisions as records (chochin):",
-      "  repos/cms: records in docs/adr/, 0 open question(s)",
+      "  repos/web: records in docs/adr/, 0 open question(s)",
     ])
     expect(line).toContain("chochin -C <repo> search")
     expect(line).toContain("run as `chochin -C <repo> <command>`")
@@ -388,12 +388,12 @@ describe("session-start hook", () => {
 
   it("in an ADR repo that holds ADR repos, says where its own records are, then lists them", () => {
     const context = repo()
-    symlinkSync(repo().write("docs/adr/q.md", record({ status: "undecided" })).root, join(context.root, "cms"))
+    symlinkSync(repo().write("docs/adr/q.md", record({ status: "undecided" })).root, join(context.root, "web"))
     const line = sessionLine(reposAt(context.root))
     expect(line).toContain("run `chochin search <what it does>`")
     expect(line.split("\n").slice(2, 4)).toEqual([
       "The repos below it keep their own records, for their own files (chochin):",
-      "  cms: records in docs/adr/, 1 open question(s)",
+      "  web: records in docs/adr/, 1 open question(s)",
     ])
     expect(line).toContain("chochin -C <repo> search")
   })
@@ -560,10 +560,10 @@ describe("nudge hook", () => {
   }
 
   it("tells the person how to install chochin when no install applies", () => {
-    expect(nudge(stateDir(), "/work/cms")).toMatch(/chochin plugin isn't installed.*claude plugin install chochin@/)
-    expect(nudge(stateDir(), "/work/cms")).toContain("github.com/chikipipiki/chochin")
-    expect(nudge(configDir({ "other@x": [{ scope: "user" }] }), "/work/cms")).not.toBe("")
-    expect(nudge(configDir({ "chochin@x": [{ scope: "project", projectPath: "/work/chochin" }] }), "/work/cms")).not.toBe("")
+    expect(nudge(stateDir(), "/work/app")).toMatch(/chochin plugin isn't installed.*claude plugin install chochin@/)
+    expect(nudge(stateDir(), "/work/app")).toContain("github.com/chikipipiki/chochin")
+    expect(nudge(configDir({ "other@x": [{ scope: "user" }] }), "/work/app")).not.toBe("")
+    expect(nudge(configDir({ "chochin@x": [{ scope: "project", projectPath: "/work/chochin" }] }), "/work/app")).not.toBe("")
   })
 
   it("is silent beside a chochin install from any marketplace, at user scope or for a project holding the session", () => {

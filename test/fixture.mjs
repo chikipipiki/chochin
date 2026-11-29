@@ -24,10 +24,10 @@ api:
   keywords: [endpoint, route]
 auth:
   covers: who the caller is
-  keywords: [jwt, token, platform-key]
-blocks:
-  covers: blocks
-  keywords: [block, catalog]
+  keywords: [jwt, token, client-key]
+batching:
+  covers: background jobs
+  keywords: [batch, export]
 `
 
 /**

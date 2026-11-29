@@ -30,8 +30,8 @@ describe("list", () => {
   it("filters by tag", () => {
     const r = repo()
       .write("docs/adr/a.md", record({ tags: ["api"] }))
-      .write("docs/adr/b.md", record({ tags: ["blocks"] }))
-    expect(r.cli("list", "--tag", "blocks").out).toMatch(/^b {2}/)
+      .write("docs/adr/b.md", record({ tags: ["batching"] }))
+    expect(r.cli("list", "--tag", "batching").out).toMatch(/^b {2}/)
   })
 
   it("rejects an unknown status with exit 2", () => {
@@ -43,7 +43,7 @@ describe("search", () => {
   it("ranks a title hit above a body hit", () => {
     const r = repo()
       .write("docs/adr/body-hit.md", record({ date: "2026-09-01", body: record().split("# A title\n\n")[1].replace("Because.", "Because of caching.") }))
-      .write("docs/adr/title-hit.md", record({ date: "2026-01-01", title: "Caching at the edge" }))
+      .write("docs/adr/title-hit.md", record({ date: "2026-01-01", title: "Caching API responses" }))
       .write("docs/adr/no-hit.md", record())
     const lines = r.cli("search", "caching").out.split("\n").filter((l) => !l.startsWith("Not keywords"))
     expect(lines.map((l) => l.split(" ")[0])).toEqual(["title-hit", "body-hit"])
