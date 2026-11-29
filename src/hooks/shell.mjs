@@ -1,19 +1,16 @@
 // @ts-check
-// Quote-aware shell command parser that extracts referenced repo files and slugs from chochin invocations.
+// Quote-aware shell command parser extracting referenced repo files and known ADR slugs from chochin commands.
 import { statSync } from "node:fs"
 import { resolve } from "node:path"
-import { findRoot as defaultFindRoot } from "../config.mjs"
-import { SLUG_RE } from "../load.mjs"
+import { findRoot as defaultFindRoot } from "../core/config.mjs"
+import { toPosix } from "../core/paths.mjs"
+import { SLUG_RE } from "../vocab/stem.mjs"
 
 const SLUG_SUBCOMMANDS = new Set(["show", "set", "resolve", "supersede", "deprecate", "refs", "new"])
-
-/** Flags on slug-taking subcommands that consume the following token as a value (not a positional slug). */
 const VALUE_FLAGS = new Set(["-C", "--status", "--supersedes", "--tags", "--scope", "--exemplar", "--reason"])
-
 const NODE_RUNNERS = new Set(["node", "node.exe"])
 const PKG_RUNNERS = new Set(["npx", "npx.cmd", "pnpm", "pnpm.cmd", "yarn", "yarn.cmd", "bunx", "bunx.exe"])
 const PKG_RUNNER_SUBCMDS = new Set(["exec", "dlx"])
-
 const DOUBLE_QUOTE_ESCAPES = new Set(['"', "\\", "$", "`", "\n"])
 const UNQUOTED_ESCAPES = new Set([" ", "\t", "\n", "\r", ";", "|", "&", "(", ")", "'", '"', "<", ">", "$", "`"])
 
@@ -23,7 +20,7 @@ const UNQUOTED_ESCAPES = new Set([" ", "\t", "\n", "\r", ";", "|", "&", "(", ")"
 
 /**
  * Splits a shell command into segments on unquoted separators (`;`, `&&`, `||`, `|`, `\n`) and subshell
- * parens (`(`, `)`), preserving quotes and Windows backslashes while handling POSIX escapes.
+ * parens (`(`, `)`), skipping heredoc bodies (`<<EOF ... EOF`) so heredoc contents aren't treated as file reads.
  * @param {string} command
  * @returns {ShellNode[]}
  */
@@ -39,9 +36,21 @@ function tokenizeShell(command) {
   let nextIsRedirectOut = false
   /** @type {null | "'" | '"'} */
   let quote = null
+  /** @type {{ delim: string, stripTabs: boolean }[]} */
+  const pendingHeredocs = []
+  let readingHeredocDelim = false
+  let heredocStripTabs = false
 
   const flushToken = () => {
     if (!hasToken) return
+    if (readingHeredocDelim) {
+      pendingHeredocs.push({ delim: current, stripTabs: heredocStripTabs })
+      readingHeredocDelim = false
+      heredocStripTabs = false
+      current = ""
+      hasToken = false
+      return
+    }
     if (nextIsRedirectOut) {
       redirectOutIndices.add(tokens.length)
       nextIsRedirectOut = false
@@ -59,6 +68,23 @@ function tokenizeShell(command) {
       tokens = []
       redirectOutIndices = new Set()
     }
+  }
+
+  /** Consumes heredoc body lines starting right after `\n` at `pos`, returning the new index. @param {number} pos */
+  const consumeHeredocs = (pos) => {
+    let idx = pos
+    while (pendingHeredocs.length > 0 && idx < command.length) {
+      const { delim, stripTabs } = /** @type {{ delim: string, stripTabs: boolean }} */ (pendingHeredocs.shift())
+      while (idx < command.length) {
+        const nl = command.indexOf("\n", idx)
+        const lineEnd = nl === -1 ? command.length : nl
+        const rawLine = command.slice(idx, lineEnd).replace(/\r$/, "")
+        const candidate = stripTabs ? rawLine.replace(/^\t+/, "") : rawLine
+        idx = nl === -1 ? command.length : nl + 1
+        if (candidate === delim) break
+      }
+    }
+    return idx - 1
   }
 
   for (let i = 0; i < command.length; i++) {
@@ -83,7 +109,6 @@ function tokenizeShell(command) {
       continue
     }
 
-    // Unquoted state
     if (ch === "'" || ch === '"') {
       quote = ch
       hasToken = true
@@ -104,7 +129,15 @@ function tokenizeShell(command) {
       continue
     }
 
-    if (ch === "\n" || ch === ";") {
+    if (ch === "\n") {
+      flushSegment()
+      if (pendingHeredocs.length > 0) {
+        i = consumeHeredocs(i + 1)
+      }
+      continue
+    }
+
+    if (ch === ";") {
       flushSegment()
       continue
     }
@@ -145,7 +178,6 @@ function tokenizeShell(command) {
     }
 
     if (ch === ">" || ch === "<") {
-      // Handle fd-prefixed redirections like `2>` or `1>>` by discarding pure digit token just before `>`
       if (hasToken && /^\d+$/.test(current)) {
         current = ""
         hasToken = false
@@ -156,7 +188,6 @@ function tokenizeShell(command) {
         if (next === ">" || next === "&") {
           i++
           if (next === "&") {
-            // e.g. 2>&1 — skip target fd
             while (i + 1 < command.length && /\d/.test(command[i + 1])) i++
           } else {
             nextIsRedirectOut = true
@@ -165,8 +196,18 @@ function tokenizeShell(command) {
           nextIsRedirectOut = true
         }
       } else {
-        if (next === "<") i++
         nextIsRedirectOut = false
+        if (next === "<") {
+          i++
+          if (command[i + 1] === "<") {
+            // `<<<` here-string, not a heredoc
+            i++
+          } else {
+            heredocStripTabs = command[i + 1] === "-"
+            if (heredocStripTabs) i++
+            readingHeredocDelim = true
+          }
+        }
       }
       continue
     }
@@ -181,34 +222,24 @@ function tokenizeShell(command) {
 
 /** @param {string} token */
 function tokenBaseLower(token) {
-  const normalized = token.split("\\").join("/")
+  const normalized = toPosix(token)
   const slash = normalized.lastIndexOf("/")
   return (slash >= 0 ? normalized.slice(slash + 1) : normalized).toLowerCase()
 }
 
-/**
- * Whether `token` names a chochin executable or bundle (case-insensitive, supports `/` and `\`).
- * @param {string} token
- */
+/** Whether `token` names a chochin executable or bundle. @param {string} token */
 export function isChochinExecutable(token) {
   return /^chochin(\.(mjs|cjs|js|cmd|bat|exe))?$/.test(tokenBaseLower(token))
 }
 
-/**
- * Strips leading `VAR=val` env assignments from a segment and returns the index of the command token.
- * @param {string[]} tokens
- */
+/** @param {string[]} tokens */
 function commandStartIndex(tokens) {
   let i = 0
   while (i < tokens.length && /^[A-Za-z_][A-Za-z0-9_]*=/.test(tokens[i])) i++
   return i
 }
 
-/**
- * If the segment invokes chochin (`chochin`, `chochin.cmd`, `chochin.mjs`, `node <path>/chochin.mjs`,
- * `npx [--yes] chochin`, etc.), returns the index of its first argument; otherwise returns -1.
- * @param {string[]} tokens @param {number} start
- */
+/** @param {string[]} tokens @param {number} start */
 function chochinArgStart(tokens, start) {
   if (start >= tokens.length) return -1
   const cmd = tokens[start]
@@ -218,7 +249,6 @@ function chochinArgStart(tokens, start) {
   if (NODE_RUNNERS.has(base)) {
     let i = start + 1
     while (i < tokens.length && tokens[i].startsWith("-")) {
-      // Skip value for node flags that take a separate argument
       if (["-r", "--require", "-e", "--eval", "-p", "--print", "--import", "--loader", "--conditions", "-C"].includes(tokens[i])) {
         i += 2
       } else {
@@ -255,12 +285,7 @@ function chochinArgStart(tokens, start) {
   return -1
 }
 
-/**
- * Extracts target directory and positional slugs from a chochin command's arguments.
- * Skips flags, `-C <dir>` (using it as the target directory), subcommand names, and non-slug commands like `search`.
- * @param {string[]} args @param {string} base
- * @returns {{ targetDir: string, slugs: string[] }}
- */
+/** @param {string[]} args @param {string} base @returns {{ targetDir: string, slugs: string[] }} */
 function extractChochinSlugs(args, base) {
   let targetDir = base
   let i = 0
@@ -346,7 +371,6 @@ export function parseShellCommand(command, cwd, opts = {}) {
 
     const cmd = tokens[start]
     if (cmd === "cd") {
-      // Find first non-flag directory argument; ignore `cd` alone, `cd -`, or `~` safely.
       let target = null
       for (let i = start + 1; i < tokens.length; i++) {
         const tok = tokens[i]
@@ -366,16 +390,13 @@ export function parseShellCommand(command, cwd, opts = {}) {
         const abs = resolve(base, target)
         try {
           if (statSync(abs).isDirectory()) base = abs
-        } catch {
-          // Nonexistent or unreadable directory; keep current base.
-        }
+        } catch {}
       }
       continue
     }
 
     const argStart = chochinArgStart(tokens, start)
     if (argStart !== -1) {
-      // Self-briefing exclusion: never add any token from a chochin invocation segment to `files`.
       const { targetDir, slugs } = extractChochinSlugs(tokens.slice(argStart), base)
       if (slugs.length > 0) {
         const root = findRoot(targetDir)
@@ -398,9 +419,7 @@ export function parseShellCommand(command, cwd, opts = {}) {
           seenFiles.add(abs)
           files.push(abs)
         }
-      } catch {
-        // Nonexistent, disappearing, or unreadable file; continue parsing.
-      }
+      } catch {}
     }
   }
 
@@ -408,20 +427,4 @@ export function parseShellCommand(command, cwd, opts = {}) {
   const knownSlugsByRoot = new Map()
   for (const [root, set] of slugsByRoot) knownSlugsByRoot.set(root, [...set])
   return { files, knownSlugsByRoot }
-}
-
-/**
- * Convenience wrapper returning only the existing files referenced by `command`.
- * @param {string} command @param {string} cwd @param {{ findRoot?: (dir: string) => string | null }} [opts]
- */
-export function filesIn(command, cwd, opts = {}) {
-  return parseShellCommand(command, cwd, opts).files
-}
-
-/**
- * Convenience wrapper returning only known ADR slugs per repo root from chochin invocations in `command`.
- * @param {string} command @param {string} cwd @param {{ findRoot?: (dir: string) => string | null }} [opts]
- */
-export function slugsInChochinCommands(command, cwd, opts = {}) {
-  return parseShellCommand(command, cwd, opts).knownSlugsByRoot
 }

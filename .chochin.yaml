@@ -1,8 +1,9 @@
 # chochin: architecture decision records kept in this repo.
 # Every setting is optional. Each is commented out, showing its default, or an example where it has none.
 
-# Where the records and tags.yaml live.
-# records: docs/adr
+# Where the records and tag vocabulary live.
+# records: docs/chochin/adr
+# tags: docs/chochin/tags.yaml
 
 # The word in the pointers code leaves to a record: `// ADR <slug>: why`.
 marker: CHOCHIN

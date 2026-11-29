@@ -5,7 +5,7 @@ description: Use when a design decision gets settled in a session (a sign-off, "
 
 # Maintaining decisions
 
-Each `<slug>.md` in the records folder (`records:` in `.chochin.yaml`, `docs/adr` by default) records a
+Each `<slug>.md` in the records folder (`records:` in `.chochin.yaml`, `docs/chochin/adr` by default; tag vocabulary in `tags:`, `docs/chochin/tags.yaml` by default) records a
 settled decision or an open question, and `chochin` does every piece of bookkeeping (throughout this skill,
 `chochin` refers to the `<chochin>` CLI command provided at session start, or `chochin` on `PATH`). **You
 write prose; the tool writes everything else.** Statuses, rules and format are in [reference.md](reference.md);
@@ -27,16 +27,16 @@ help are the reference.
 | The Stop hook flagged a long comment in or near your changes | 7 Long comment |
 | `search` listed a word under "Not keywords", and you then found the record it meant another way | 8 Keyword |
 
-**Is it an ADR?** Would someone plausibly reinvent or undo it? If a linter or a test can enforce it, write
-that instead. A one-spot reason is a comment, not an ADR. When the repo says where knowledge goes, follow
-it; otherwise:
+**Is it an ADR?** Would someone plausibly reinvent or undo it? Enforce mechanical rules with a linter or test whenever possible; keep an ADR when the **why** would otherwise be lost and someone might disable or work around the check. A one-spot reason is a `WHY:` comment, not an ADR. When the repo says where knowledge goes, follow it; otherwise:
 
 | What it is | Where it goes |
 |---|---|
-| A decision: a choice with a real alternative that someone could reinvent or undo | A record; `undecided` when the choice isn't settled |
-| A convention for one area of the repo, or for all its code | The repo's rules for agents, such as `.claude/rules/` or `.agents/rules/` |
-| A procedure | A skill |
-| How the code works today, or what another doc or a record already says | Nowhere |
+| A settled architecture or mechanism choice (a real alternative someone could reinvent or undo, or the *why* behind an enforced invariant/lint rule) | An ADR in `docs/chochin/adr/` (`undecided` when the choice isn't settled) |
+| Universal standards, design principles, or repo-wide hard invariants | Always-on rules (`AGENTS.md`, `.agents/rules/`, or `.claude/rules/` without glob scope) |
+| An area-specific convention or path-scoped hard stop (with no mechanism fork) | Path-scoped rule (`.agents/rules/` with `trigger: glob` or `.claude/rules/` with `paths:`) |
+| A multi-step procedure or workflow | A skill |
+| A one-spot non-obvious reason (library workaround, subtle local constraint) | A `WHY:` comment in code |
+| History ("used to…") or what the code already shows | Nowhere (git + code) |
 
 A convention that hides a mechanism choice (which library, which shared component) is two pieces: the
 choice is a decision, the rest is a convention.
@@ -59,10 +59,7 @@ choice is a decision, the rest is a convention.
      matching word.
    - A tag the user names goes through the ranking like any other: if a higher-ranked tag fits
      better, or its covers doesn't match the record, say so and ask.
-   - A refusal means the vocabulary lacks the record's word, not that the tag is wrong. Never drop a
-     fitting tag to get past it, and never add words to the record to pass it: add a word the record
-     already uses to the tag (`chochin tags edit <tag> --add <word>`); if you can't name one, the
-     tag probably doesn't fit.
+   - A warning that none of a tag's words appear in the record means the vocabulary lacks the record's phrasing, not necessarily that the tag is wrong. Never drop a fitting tag to silence the warning, and never stuff keywords into the record: add a word the record already uses to the tag (`chochin tags edit <tag> --add <word>`); if you can't name one, check whether another tag fits better.
    - If no tag covers it, propose a new tag (name, covers, keywords) and ask before
      `chochin tags add`. While it waits, leave the record untagged: the Stop hook reports the lint
      error once; answer it by saying the record waits on the user, not by setting a tag.

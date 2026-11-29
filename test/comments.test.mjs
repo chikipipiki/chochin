@@ -1,6 +1,6 @@
 // @ts-check
 import { afterEach, describe, expect, it } from "vitest"
-import { scanComments, syntaxOf } from "../src/comments.mjs"
+import { scanComments, syntaxOf } from "../src/scan/comments.mjs"
 import { makeRepo } from "./fixture.mjs"
 
 /** @type {ReturnType<typeof makeRepo>[]} */
@@ -65,6 +65,10 @@ describe("syntaxOf", () => {
     ["nginx/default.conf", "hash"],
     ["ci.yml", "hash"],
     ["svc/Dockerfile", "hash"],
+    ["scripts/run.py", "hash"],
+    ["cmd/main.go", "slash"],
+    ["src/lib.rs", "slash"],
+    ["src/App.java", "slash"],
     ["README.md", null],
     ["pkg/node_modules/x/index.js", null],
   ])("%s → %s", (file, syntax) => {

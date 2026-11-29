@@ -8,13 +8,19 @@ import { fileURLToPath } from "node:url"
 import { afterEach, describe, expect, it } from "vitest"
 import { agyContext, handleAgyEvent, quotePath } from "../src/hooks/adapters/agy.mjs"
 import { claudeContext, claudeScope, defineCommand, handleClaudeEvent } from "../src/hooks/adapters/claude.mjs"
-import { locateRepos, onPostRead, onPreEdit, onSessionStart, onStop } from "../src/hooks/engine.mjs"
+import { onPostRead, onPreEdit, onSessionStart, onStop } from "../src/hooks/lifecycle.mjs"
 import { matchScopedRules, splitGlobs } from "../src/hooks/rules.mjs"
-import { readSession, withSession } from "../src/hooks/session.mjs"
-import { filesIn, isChochinExecutable, parseShellCommand, slugsInChochinCommands } from "../src/hooks/shell.mjs"
+import { isChochinExecutable, parseShellCommand } from "../src/hooks/shell.mjs"
+import { readSession, withSession } from "../src/hooks/state.mjs"
+import { locateRepos } from "../src/hooks/workspace.mjs"
 import { makeRepo, record } from "./fixture.mjs"
 
-const CLI = fileURLToPath(new URL("../src/cli.mjs", import.meta.url))
+/** @param {string} cmd @param {string} cwd @param {{ findRoot?: (dir: string) => string | null }} [opts] */
+const filesIn = (cmd, cwd, opts) => parseShellCommand(cmd, cwd, opts).files
+/** @param {string} cmd @param {string} cwd @param {{ findRoot?: (dir: string) => string | null }} [opts] */
+const slugsInChochinCommands = (cmd, cwd, opts) => parseShellCommand(cmd, cwd, opts).knownSlugsByRoot
+
+const CLI = fileURLToPath(new URL("../src/cli/index.mjs", import.meta.url))
 const PLUGIN_DIR = fileURLToPath(new URL("../plugins/chochin", import.meta.url))
 const BUNDLE_PATH = join(PLUGIN_DIR, "lib/chochin.mjs")
 
@@ -98,28 +104,28 @@ const injectedText = (raw) => {
 
 describe("pre-edit hook (claude)", () => {
   it("lists a record whose scope covers the file, with file path, reason, and follow rule", () => {
-    const r = repo().write("docs/adr/by-scope.md", record({ title: "By scope", scope: ["src/**/*.cs"] }))
+    const r = repo().write("docs/chochin/adr/by-scope.md", record({ title: "By scope", scope: ["src/**/*.cs"] }))
     const context = claudePreEdit(edit(r, "src/service.cs"), { stateDir: stateDir() })
     expect(context.split("\n")).toEqual([
       "Edit paused once: read the records that apply to src/service.cs (full record: read the file path shown or run `chochin show <slug>`), then send the edit again, changed if it needs to be. These won't pause an edit again this session (`chochin for <path>` lists them).",
-      "  by-scope  [accepted]  By scope — Do the thing.  (docs/adr/by-scope.md; scope src/**/*.cs)",
+      "  by-scope  [accepted]  By scope — Do the thing.  (docs/chochin/adr/by-scope.md; scope src/**/*.cs)",
       "Follow the accepted records. If the change would contradict one, stop and ask; changing it means superseding it (chochin:maintaining-decisions skill).",
     ])
   })
 
   it("lists a record by a marker in the file", () => {
     const r = repo()
-      .write("docs/adr/by-marker.md", record({ scope: ["web/**"] }))
+      .write("docs/chochin/adr/by-marker.md", record({ scope: ["web/**"] }))
       .write("web/x.ts", "")
       .write("src/service.cs", "// ADR by-marker: why\n")
     expect(claudePreEdit(edit(r, "src/service.cs"), { stateDir: stateDir() })).toContain(
-      "(docs/adr/by-marker.md; marker src/service.cs:1)",
+      "(docs/chochin/adr/by-marker.md; marker src/service.cs:1)",
     )
   })
 
   it("flags an undecided record as an open question", () => {
     const r = repo()
-      .write("docs/adr/open.md", record({ status: "undecided" }))
+      .write("docs/chochin/adr/open.md", record({ status: "undecided" }))
       .write("src/service.cs", "// ADR open: why\n")
     const context = claudePreEdit(edit(r, "src/service.cs"), { stateDir: stateDir() })
     expect(context).toContain("open  [undecided]")
@@ -129,8 +135,8 @@ describe("pre-edit hook (claude)", () => {
 
   it("names a stale marker and its replacement", () => {
     const r = repo()
-      .write("docs/adr/old.md", record({ status: "superseded", supersededBy: "new", scope: ["web/**"] }))
-      .write("docs/adr/new.md", record({ supersedes: ["old"], scope: ["web/**"] }))
+      .write("docs/chochin/adr/old.md", record({ status: "superseded", supersededBy: "new", scope: ["web/**"] }))
+      .write("docs/chochin/adr/new.md", record({ supersedes: ["old"], scope: ["web/**"] }))
       .write("web/x.ts", "")
       .write("src/service.cs", "// ADR old: why\n")
     expect(claudePreEdit(edit(r, "src/service.cs"), { stateDir: stateDir() })).toContain(
@@ -139,7 +145,7 @@ describe("pre-edit hook (claude)", () => {
   })
 
   it("pauses on each record once per session, so the re-sent edit passes", () => {
-    const r = repo().write("docs/adr/a.md", record()).write("src/other.cs", "")
+    const r = repo().write("docs/chochin/adr/a.md", record()).write("src/other.cs", "")
     const dir = stateDir()
     expect(claudePreEdit(edit(r, "src/service.cs"), { stateDir: dir })).toContain("a  [accepted]")
     expect(claudePreEdit(edit(r, "src/service.cs"), { stateDir: dir })).toBe("")
@@ -148,18 +154,18 @@ describe("pre-edit hook (claude)", () => {
   })
 
   it("reads the records of the file's repo, not the session's", () => {
-    const r = repo().write("docs/adr/a.md", record())
+    const r = repo().write("docs/chochin/adr/a.md", record())
     const other = repo()
     expect(claudePreEdit({ ...edit(r, "src/service.cs"), cwd: other.root }, { stateDir: stateDir() })).toContain("a  [accepted]")
   })
 
   it("matches a file that doesn't exist yet against scopes", () => {
-    const r = repo().write("docs/adr/a.md", record())
+    const r = repo().write("docs/chochin/adr/a.md", record())
     expect(claudePreEdit(edit(r, "src/new/thing.cs"), { stateDir: stateDir() })).toContain("a  [accepted]")
   })
 
   it("handles NotebookEdit via notebook_path in addition to Edit/Write/MultiEdit", () => {
-    const r = repo().write("docs/adr/nb.md", record({ scope: ["notebooks/**"] }))
+    const r = repo().write("docs/chochin/adr/nb.md", record({ scope: ["notebooks/**"] }))
     const raw = handleClaudeEvent(
       "pre-edit",
       {
@@ -173,7 +179,7 @@ describe("pre-edit hook (claude)", () => {
     const out = JSON.parse(raw)
     expect(out.hookSpecificOutput).toMatchObject({ hookEventName: "PreToolUse", permissionDecision: "deny" })
     expect(out.hookSpecificOutput.permissionDecisionReason).toContain("nb  [accepted]")
-    expect(out.hookSpecificOutput.permissionDecisionReason).toContain("docs/adr/nb.md")
+    expect(out.hookSpecificOutput.permissionDecisionReason).toContain("docs/chochin/adr/nb.md")
   })
 
   it.each([
@@ -181,12 +187,12 @@ describe("pre-edit hook (claude)", () => {
     ["the file is in no repo", (/** @type {ReturnType<typeof makeRepo>} */ r) => ({ ...edit(r, "x"), tool_input: { file_path: "/etc/hosts" } })],
     ["there's no file path", (/** @type {ReturnType<typeof makeRepo>} */ r) => ({ session_id: "s1", cwd: r.root, tool_input: {} })],
   ])("prints nothing when %s", (_, input) => {
-    const r = repo().write("docs/adr/a.md", record())
+    const r = repo().write("docs/chochin/adr/a.md", record())
     expect(claudePreEdit(input(r), { stateDir: stateDir() })).toBe("")
   })
 
   it("emits a PreToolUse deny with the records as the reason", () => {
-    const r = repo().write("docs/adr/a.md", record())
+    const r = repo().write("docs/chochin/adr/a.md", record())
     const out = JSON.parse(runHook("pre-edit", JSON.stringify(edit(r, "src/service.cs", `t-${Date.now()}`))))
     expect(out.hookSpecificOutput).toMatchObject({ hookEventName: "PreToolUse", permissionDecision: "deny" })
     expect(out.hookSpecificOutput.permissionDecisionReason).toContain("a  [accepted]")
@@ -202,10 +208,10 @@ describe("pre-edit hook (claude)", () => {
 
 describe("post-read hook (claude)", () => {
   it("briefs on the records for a file read with Read, including repo-relative ADR file path", () => {
-    const r = repo().write("docs/adr/a.md", record({ title: "A" }))
+    const r = repo().write("docs/chochin/adr/a.md", record({ title: "A" }))
     expect(claudePostRead(read(r, "src/service.cs"), { stateDir: stateDir() }).split("\n")).toEqual([
       "Records that apply to what you just read (each is told once; full record: read the file path shown or run `chochin show <slug>`; `chochin for <path>` lists them again):",
-      "  a  [accepted]  A — Do the thing.  (docs/adr/a.md; scope src/**)",
+      "  a  [accepted]  A — Do the thing.  (docs/chochin/adr/a.md; scope src/**)",
       "Follow the accepted records. If the change would contradict one, stop and ask; changing it means superseding it (chochin:maintaining-decisions skill).",
     ])
   })
@@ -216,24 +222,24 @@ describe("post-read hook (claude)", () => {
     "git mv src/service.cs src/moved.cs",
     "grep -n Delete --include=x src/service.cs",
   ])("finds the files a Bash command names: %s", (command) => {
-    const r = repo().write("docs/adr/a.md", record())
+    const r = repo().write("docs/chochin/adr/a.md", record())
     expect(claudePostRead(bash(r, command), { stateDir: stateDir() })).toContain("a  [accepted]")
   })
 
   it("follows a cd inside the command to another repo", () => {
-    const r = repo().write("docs/adr/a.md", record())
+    const r = repo().write("docs/chochin/adr/a.md", record())
     const other = repo()
     const input = { ...bash(r, `cd ${r.root} && cat src/service.cs`), cwd: other.root }
     expect(claudePostRead(input, { stateDir: stateDir() })).toContain("a  [accepted]")
   })
 
   it("skips directories and words that aren't files", () => {
-    const r = repo().write("docs/adr/a.md", record())
+    const r = repo().write("docs/chochin/adr/a.md", record())
     expect(claudePostRead(bash(r, "grep -rn Delete src/ && echo src/nothing.cs"), { stateDir: stateDir() })).toBe("")
   })
 
   it("tells each record once per agent, and isolates 3 distinct subagent agent_ids", () => {
-    const r = repo().write("docs/adr/a.md", record()).write("src/other.cs", "")
+    const r = repo().write("docs/chochin/adr/a.md", record()).write("src/other.cs", "")
     const dir = stateDir()
     // Parent agent
     expect(claudePostRead(read(r, "src/service.cs"), { stateDir: dir })).toContain("a  [accepted]")
@@ -246,25 +252,25 @@ describe("post-read hook (claude)", () => {
   })
 
   it("shares what was told with the pre-edit hook, so an edit after a read isn't paused", () => {
-    const r = repo().write("docs/adr/a.md", record())
+    const r = repo().write("docs/chochin/adr/a.md", record())
     const dir = stateDir()
     claudePostRead(read(r, "src/service.cs"), { stateDir: dir })
     expect(claudePreEdit(edit(r, "src/service.cs"), { stateDir: dir })).toBe("")
   })
 
   it.each([
-    ["reading the record", (/** @type {ReturnType<typeof makeRepo>} */ r) => read(r, "docs/adr/a.md")],
+    ["reading the record", (/** @type {ReturnType<typeof makeRepo>} */ r) => read(r, "docs/chochin/adr/a.md")],
     ["running chochin on it", (/** @type {ReturnType<typeof makeRepo>} */ r) => bash(r, "chochin set a --scope 'src/**'")],
     ["running the vendored build on it", (/** @type {ReturnType<typeof makeRepo>} */ r) => bash(r, "node tools/chochin.mjs refs a")],
   ])("treats a record as known after %s", (_, known) => {
-    const r = repo().write("docs/adr/a.md", record())
+    const r = repo().write("docs/chochin/adr/a.md", record())
     const dir = stateDir()
     expect(claudePostRead(known(r), { stateDir: dir })).toBe("")
     expect(claudePreEdit(edit(r, "src/service.cs"), { stateDir: dir })).toBe("")
   })
 
   it("emits PostToolUse additionalContext", () => {
-    const r = repo().write("docs/adr/a.md", record())
+    const r = repo().write("docs/chochin/adr/a.md", record())
     const input = { ...read(r, "src/service.cs"), session_id: `t-${Date.now()}` }
     const out = JSON.parse(runHook("post-read", JSON.stringify(input)))
     expect(out.hookSpecificOutput).toMatchObject({ hookEventName: "PostToolUse" })
@@ -307,7 +313,7 @@ describe("post-read hook (claude)", () => {
     })
 
     it("comes after the ADR briefing, from the read file's repo", () => {
-      const r = withRules(repo()).write("docs/adr/a.md", record())
+      const r = withRules(repo()).write("docs/chochin/adr/a.md", record())
       const other = repo().write(".claude/rules/other.md", '---\npaths: ["src/**"]\n---\n\n# Other rule\n')
       const out = claudePostRead({ ...bash(r, `cd ${r.root} && cat src/service.cs`), cwd: other.root }, { stateDir: stateDir() })
       expect(out.indexOf("a  [accepted]")).toBeLessThan(out.indexOf("# Src rule"))
@@ -320,27 +326,27 @@ describe("stop hook (claude)", () => {
   const broken = record({ scope: ["nowhere/**"] })
 
   it("passes a clean tree without linting", () => {
-    const r = repo().write("docs/adr/a.md", broken).commit()
+    const r = repo().write("docs/chochin/adr/a.md", broken).commit()
     expect(claudeStop({ cwd: r.root })).toEqual({ block: false, reason: "" })
   })
 
   it("blocks a changed tree with lint errors, listing them", () => {
-    const r = repo().write("docs/adr/a.md", broken)
+    const r = repo().write("docs/chochin/adr/a.md", broken)
     const { block, reason } = claudeStop({ cwd: r.root })
     expect(block).toBe(true)
-    expect(reason).toContain("docs/adr/a.md: scope glob matches no file: nowhere/**")
+    expect(reason).toContain("docs/chochin/adr/a.md: scope glob matches no file: nowhere/**")
     expect(reason).toContain("chochin set")
   })
 
   it("lets the turn end once it has already blocked", () => {
-    const r = repo().write("docs/adr/a.md", broken)
+    const r = repo().write("docs/chochin/adr/a.md", broken)
     expect(claudeStop({ cwd: r.root, stop_hook_active: true }).block).toBe(false)
   })
 
   it("doesn't block on warnings", () => {
     const r = repo()
-      .write("docs/adr/old.md", record({ status: "superseded", supersededBy: "new" }))
-      .write("docs/adr/new.md", record({ supersedes: ["old"] }))
+      .write("docs/chochin/adr/old.md", record({ status: "superseded", supersededBy: "new" }))
+      .write("docs/chochin/adr/new.md", record({ supersedes: ["old"] }))
       .write("src/a.ts", "// ADR old: why\n")
     expect(claudeStop({ cwd: r.root }).block).toBe(false)
   })
@@ -397,7 +403,7 @@ describe("stop hook (claude)", () => {
     })
 
     it("lists lint errors first, then the comments, in one reason", () => {
-      const r = repo().write("docs/adr/a.md", broken).write("src/a.ts", LONG)
+      const r = repo().write("docs/chochin/adr/a.md", broken).write("src/a.ts", LONG)
       const { reason } = claudeStop(input(r), { stateDir: stateDir() })
       expect(reason.indexOf("scope glob matches no file")).toBeLessThan(reason.indexOf("src/a.ts:1"))
     })
@@ -409,7 +415,7 @@ describe("stop hook (claude)", () => {
   })
 
   it("emits a block decision with the reason", () => {
-    const r = repo().write("docs/adr/a.md", broken)
+    const r = repo().write("docs/chochin/adr/a.md", broken)
     const out = JSON.parse(runHook("stop", JSON.stringify({ cwd: r.root })))
     expect(out.decision).toBe("block")
     expect(out.reason).toContain("scope glob matches no file")
@@ -465,7 +471,7 @@ describe("session-start hook (claude)", () => {
     const line = sessionText(context) ?? ""
     expect(line.split("\n").slice(0, 2)).toEqual([
       "These repos keep their architecture decisions as records (chochin). Applicable records and path-scoped rules are briefed automatically as you read or edit files:",
-      "  repos/web: records in docs/adr/",
+      "  repos/web: records in docs/chochin/adr/",
     ])
     expect(line).toContain("chochin -C <repo> search")
     expect(line).toContain("run as `chochin -C <repo> <command>`")
@@ -474,12 +480,12 @@ describe("session-start hook (claude)", () => {
 
   it("in an ADR repo that holds ADR repos, says where its own records are, then lists them", () => {
     const context = repo()
-    symlinkSync(repo().write("docs/adr/q.md", record({ status: "undecided" })).root, join(context.root, "web"))
+    symlinkSync(repo().write("docs/chochin/adr/q.md", record({ status: "undecided" })).root, join(context.root, "web"))
     const line = sessionText(context.root) ?? ""
     expect(line).toContain("run `chochin search <what it does>`")
     expect(line.split("\n").slice(2, 4)).toEqual([
       "The repos below it keep their own records, for their own files (chochin):",
-      "  web: records in docs/adr/",
+      "  web: records in docs/chochin/adr/",
     ])
     expect(line).toContain("chochin -C <repo> search")
   })
@@ -488,7 +494,7 @@ describe("session-start hook (claude)", () => {
     const r = repo()
     const out = JSON.parse(runHook("session-start", JSON.stringify({ cwd: r.root, source: "startup" })))
     expect(out.hookSpecificOutput.hookEventName).toBe("SessionStart")
-    expect(out.hookSpecificOutput.additionalContext).toContain("records in docs/adr/")
+    expect(out.hookSpecificOutput.additionalContext).toContain("records in docs/chochin/adr/")
   })
 
   describe("the chochin command", () => {
@@ -527,7 +533,7 @@ describe("session-start hook (claude)", () => {
 
   describe("after a compaction", () => {
     it("forgets the shown records, so the next read or edit briefs again", () => {
-      const r = repo().write("docs/adr/by-scope.md", record({ scope: ["src/**"] }))
+      const r = repo().write("docs/chochin/adr/by-scope.md", record({ scope: ["src/**"] }))
       const dir = stateDir()
       claudePreEdit(edit(r, "src/a.cs"), { stateDir: dir })
       expect(claudePreEdit(edit(r, "src/a.cs"), { stateDir: dir })).toBe("")
@@ -538,7 +544,7 @@ describe("session-start hook (claude)", () => {
     it("keeps the flagged comments and edited roots", () => {
       const r = repo().write("src/a.ts", "x()\n").commit()
       r.write("src/a.ts", "// one\n// two\n// three\nx()\n")
-      const other = repo().write("docs/adr/bad.md", record({ scope: ["nowhere/**"] }))
+      const other = repo().write("docs/chochin/adr/bad.md", record({ scope: ["nowhere/**"] }))
       const dir = stateDir()
       const input = { session_id: "s1", cwd: r.root }
       claudePreEdit({ ...edit(other, "src/service.cs"), cwd: r.root }, { stateDir: dir })
@@ -552,7 +558,7 @@ describe("session-start hook (claude)", () => {
     })
 
     it("leaves the state alone on any other start", () => {
-      const r = repo().write("docs/adr/by-scope.md", record({ scope: ["src/**"] }))
+      const r = repo().write("docs/chochin/adr/by-scope.md", record({ scope: ["src/**"] }))
       const dir = stateDir()
       claudePreEdit(edit(r, "src/a.cs"), { stateDir: dir })
       handleClaudeEvent("session-start", { session_id: "s1", cwd: r.root, source: "resume" }, { stateDir: dir })
@@ -565,16 +571,16 @@ describe("a session across several repos (claude)", () => {
   const broken = record({ scope: ["nowhere/**"] })
 
   it("tells a record once per repo, so a same-named one in another repo is still told", () => {
-    const r = repo().write("docs/adr/a.md", record())
-    const other = repo().write("docs/adr/a.md", record())
+    const r = repo().write("docs/chochin/adr/a.md", record())
+    const other = repo().write("docs/chochin/adr/a.md", record())
     const dir = stateDir()
     expect(claudePreEdit(edit(r, "src/service.cs"), { stateDir: dir })).toContain("a  [accepted]")
     expect(claudePreEdit({ ...edit(other, "src/service.cs"), cwd: r.root }, { stateDir: dir })).toContain("a  [accepted]")
   })
 
   it("counts a record run through chochin -C as known in that repo only", () => {
-    const r = repo().write("docs/adr/a.md", record())
-    const other = repo().write("docs/adr/a.md", record())
+    const r = repo().write("docs/chochin/adr/a.md", record())
+    const other = repo().write("docs/chochin/adr/a.md", record())
     const dir = stateDir()
     claudePostRead(bash(r, `chochin -C ${other.root} refs a`), { stateDir: dir })
     expect(claudePreEdit({ ...edit(other, "src/service.cs"), cwd: r.root }, { stateDir: dir })).toBe("")
@@ -583,7 +589,7 @@ describe("a session across several repos (claude)", () => {
 
   it("Stop checks every repo the session edited, naming the ones outside the cwd's", () => {
     const r = repo()
-    const other = repo().write("docs/adr/a.md", broken)
+    const other = repo().write("docs/chochin/adr/a.md", broken)
     const dir = stateDir()
     claudePreEdit({ ...edit(other, "src/a.ts"), cwd: r.root }, { stateDir: dir })
     const { block, reason } = claudeStop({ session_id: "s1", cwd: r.root }, { stateDir: dir })
@@ -593,7 +599,7 @@ describe("a session across several repos (claude)", () => {
 
   it("Stop checks a subagent's edits too", () => {
     const r = repo()
-    const other = repo().write("docs/adr/a.md", broken)
+    const other = repo().write("docs/chochin/adr/a.md", broken)
     const dir = stateDir()
     claudePreEdit({ ...edit(other, "src/a.ts"), cwd: r.root, agent_id: "sub1" }, { stateDir: dir })
     expect(claudeStop({ session_id: "s1", cwd: r.root }, { stateDir: dir }).block).toBe(true)
@@ -601,14 +607,14 @@ describe("a session across several repos (claude)", () => {
 
   it("Stop leaves a repo the session only read", () => {
     const r = repo()
-    const other = repo().write("docs/adr/a.md", broken)
+    const other = repo().write("docs/chochin/adr/a.md", broken)
     const dir = stateDir()
-    claudePostRead({ ...read(other, "docs/adr/a.md"), cwd: r.root }, { stateDir: dir })
+    claudePostRead({ ...read(other, "docs/chochin/adr/a.md"), cwd: r.root }, { stateDir: dir })
     expect(claudeStop({ session_id: "s1", cwd: r.root }, { stateDir: dir }).block).toBe(false)
   })
 
   it("Stop works from a cwd that isn't an ADR repo", () => {
-    const other = repo().write("docs/adr/a.md", broken)
+    const other = repo().write("docs/chochin/adr/a.md", broken)
     const dir = stateDir()
     claudePreEdit({ ...edit(other, "src/a.ts"), cwd: stateDir() }, { stateDir: dir })
     expect(claudeStop({ session_id: "s1", cwd: stateDir() }, { stateDir: dir }).block).toBe(true)
@@ -631,7 +637,7 @@ describe("Antigravity (agy) adapter & deferred delivery", () => {
       )
       expect(locateRepos([r.root, join(r.root, "src")])).toEqual([{ root: r.root, label: null }])
       const text = injectedText(raw)
-      expect(text).toContain("This repo keeps its architecture decisions as records in docs/adr/ (chochin).")
+      expect(text).toContain("This repo keeps its architecture decisions as records in docs/chochin/adr/ (chochin).")
       expect(text).toContain("node '/Users/dev/it'\\''s/plugins/chochin/lib/chochin.mjs' search <what it does>")
       expect(text).toContain("maintaining-decisions skill")
       expect(text).not.toContain("chochin:maintaining-decisions")
@@ -647,8 +653,8 @@ describe("Antigravity (agy) adapter & deferred delivery", () => {
       )
       const text = injectedText(raw)
       expect(text).toContain("These repos keep their architecture decisions as records (chochin).")
-      expect(text).toContain(`  ${a.root}: records in docs/adr/`)
-      expect(text).toContain(`  ${b.root}: records in docs/adr/`)
+      expect(text).toContain(`  ${a.root}: records in docs/chochin/adr/`)
+      expect(text).toContain(`  ${b.root}: records in docs/chochin/adr/`)
     })
 
     it("returns {} outside any ADR repo", () => {
@@ -673,8 +679,8 @@ describe("Antigravity (agy) adapter & deferred delivery", () => {
   describe("3-grunt (subagent) isolation", () => {
     it("delivers every applicable ADR at least once to each of 3 distinct conversationIds", () => {
       const r = repo()
-        .write("docs/adr/a.md", record({ title: "Decision A", scope: ["src/**"] }))
-        .write("docs/adr/b.md", record({ title: "Decision B", scope: ["src/**"] }))
+        .write("docs/chochin/adr/a.md", record({ title: "Decision A", scope: ["src/**"] }))
+        .write("docs/chochin/adr/b.md", record({ title: "Decision B", scope: ["src/**"] }))
       const dir = stateDir()
       const opts = { stateDir: dir, bundle: BUNDLE_PATH, platform: "darwin" }
 
@@ -704,9 +710,9 @@ describe("Antigravity (agy) adapter & deferred delivery", () => {
   describe("deferred PostToolUse -> PreInvocation flush", () => {
     it("queues read_file, view_file, and run_command without marking shown, flushes on PreInvocation, then returns {}", () => {
       const r = repo()
-        .write("docs/adr/a.md", record({ title: "A", scope: ["src/service.cs"] }))
-        .write("docs/adr/b.md", record({ title: "B", scope: ["src/b.ts"] }))
-        .write("docs/adr/c.md", record({ title: "C", scope: ["src/c.ts"] }))
+        .write("docs/chochin/adr/a.md", record({ title: "A", scope: ["src/service.cs"] }))
+        .write("docs/chochin/adr/b.md", record({ title: "B", scope: ["src/b.ts"] }))
+        .write("docs/chochin/adr/c.md", record({ title: "C", scope: ["src/c.ts"] }))
         .write("src/b.ts", "export const b = 1\n")
         .write("src/c.ts", "export const c = 2\n")
       const dir = stateDir()
@@ -758,11 +764,11 @@ describe("Antigravity (agy) adapter & deferred delivery", () => {
       const firstFlush = handleAgyEvent("pre-invocation", { conversationId: conv }, opts)
       const text = injectedText(firstFlush)
       expect(text).toContain("a  [accepted]")
-      expect(text).toContain("docs/adr/a.md")
+      expect(text).toContain("docs/chochin/adr/a.md")
       expect(text).toContain("b  [accepted]")
-      expect(text).toContain("docs/adr/b.md")
+      expect(text).toContain("docs/chochin/adr/b.md")
       expect(text).toContain("c  [accepted]")
-      expect(text).toContain("docs/adr/c.md")
+      expect(text).toContain("docs/chochin/adr/c.md")
 
       const afterFlush = readSession(conv, dir)
       expect(afterFlush.pending).toEqual([])
@@ -776,7 +782,7 @@ describe("Antigravity (agy) adapter & deferred delivery", () => {
   describe("same-turn read_file + edit_file pre-edit guard", () => {
     it("denies edit_file ONCE with ADR A only (never rule R), then PreInvocation flushes ONLY surviving rule R", () => {
       const r = repo()
-        .write("docs/adr/a.md", record({ title: "ADR A", scope: ["src/**"] }))
+        .write("docs/chochin/adr/a.md", record({ title: "ADR A", scope: ["src/**"] }))
         .write(".agents/rules/src.md", '---\ntrigger: glob\nglobs: "src/**"\n---\n\n# Rule R\n\nFollow rule R.\n')
       const dir = stateDir()
       const opts = { stateDir: dir, bundle: BUNDLE_PATH, platform: "darwin" }
@@ -810,7 +816,7 @@ describe("Antigravity (agy) adapter & deferred delivery", () => {
       )
       expect(denyOut.decision).toBe("deny")
       expect(denyOut.reason).toContain("a  [accepted]")
-      expect(denyOut.reason).toContain("docs/adr/a.md")
+      expect(denyOut.reason).toContain("docs/chochin/adr/a.md")
       expect(denyOut.reason).not.toContain("Rule R")
       expect(denyOut.reason).not.toContain("Follow rule R")
 
@@ -841,7 +847,7 @@ describe("Antigravity (agy) adapter & deferred delivery", () => {
     })
 
     it("allows non-edit tools and supports write_file / replace_file_content (TargetFile)", () => {
-      const r = repo().write("docs/adr/a.md", record({ scope: ["src/**"] }))
+      const r = repo().write("docs/chochin/adr/a.md", record({ scope: ["src/**"] }))
       const opts = { stateDir: stateDir(), bundle: BUNDLE_PATH }
       expect(
         JSON.parse(
@@ -871,9 +877,9 @@ describe("Antigravity (agy) adapter & deferred delivery", () => {
 
   describe("compaction reset", () => {
     it("resets both shown and pending, while preserving flagged comments and edited roots", () => {
-      const r = repo().write("docs/adr/a.md", record({ scope: ["src/service.cs"] })).write("docs/adr/b.md", record({ scope: ["src/b.ts"] })).write("src/b.ts", "x()\n").commit()
+      const r = repo().write("docs/chochin/adr/a.md", record({ scope: ["src/service.cs"] })).write("docs/chochin/adr/b.md", record({ scope: ["src/b.ts"] })).write("src/b.ts", "x()\n").commit()
       r.write("src/b.ts", "// one\n// two\n// three\nx()\n")
-      const other = repo().write("docs/adr/bad.md", record({ scope: ["nowhere/**"] }))
+      const other = repo().write("docs/chochin/adr/bad.md", record({ scope: ["nowhere/**"] }))
       const dir = stateDir()
       const opts = { stateDir: dir, bundle: BUNDLE_PATH, platform: "darwin" }
       const conv = "conv-compact"
@@ -942,7 +948,7 @@ describe("Antigravity (agy) adapter & deferred delivery", () => {
     const broken = record({ scope: ["nowhere/**"] })
 
     it("returns decision: continue on terminationReason: NO_TOOL_CALL when lint errors exist", () => {
-      const r = repo().write("docs/adr/a.md", broken)
+      const r = repo().write("docs/chochin/adr/a.md", broken)
       const out = JSON.parse(
         handleAgyEvent(
           "stop",
@@ -951,7 +957,7 @@ describe("Antigravity (agy) adapter & deferred delivery", () => {
         ),
       )
       expect(out.decision).toBe("continue")
-      expect(out.reason).toContain("docs/adr/a.md: scope glob matches no file: nowhere/**")
+      expect(out.reason).toContain("docs/chochin/adr/a.md: scope glob matches no file: nowhere/**")
     })
 
     it.each([
@@ -962,7 +968,7 @@ describe("Antigravity (agy) adapter & deferred delivery", () => {
       ["executionNum > 0", { terminationReason: "NO_TOOL_CALL", executionNum: 1 }],
       ["fullyIdle: false", { terminationReason: "NO_TOOL_CALL", fullyIdle: false }],
     ])("returns decision: allow on %s", (_, overrides) => {
-      const r = repo().write("docs/adr/a.md", broken)
+      const r = repo().write("docs/chochin/adr/a.md", broken)
       const out = JSON.parse(
         handleAgyEvent(
           "stop",
@@ -974,7 +980,7 @@ describe("Antigravity (agy) adapter & deferred delivery", () => {
     })
 
     it("never loops on identical lint errors within the same user turn even if continuationActive is omitted", () => {
-      const r = repo().write("docs/adr/a.md", broken)
+      const r = repo().write("docs/chochin/adr/a.md", broken)
       const opts = { stateDir: stateDir(), bundle: BUNDLE_PATH }
       const turn1 = { conversationId: "s-loop", workspacePaths: [r.root], terminationReason: "NO_TOOL_CALL", lastUserInput: "turn 1" }
       expect(JSON.parse(handleAgyEvent("stop", turn1, opts)).decision).toBe("continue")
@@ -1022,7 +1028,7 @@ describe("generalized rules.mjs & two-pass mirror dedupe", () => {
 
   it("isolates malformed rule files so broken YAML or empty globs never break valid rules or ADR briefings", () => {
     const r = repo()
-      .write("docs/adr/a.md", record({ scope: ["src/**"] }))
+      .write("docs/chochin/adr/a.md", record({ scope: ["src/**"] }))
       .write(".agents/rules/broken-yaml.md", "---\ntrigger: [unterminated\n---\n\n# Broken\n")
       .write(".agents/rules/empty-glob.md", "---\ntrigger: glob\nglobs: ''\n---\n\n# Empty glob\n")
       .write(".agents/rules/empty-body.md", "---\ntrigger: glob\nglobs: 'src/**'\n---\n   \n")
@@ -1121,6 +1127,50 @@ describe("shell.mjs edge cases", () => {
     const parsed = parseShellCommand("chochin search foo && cat src/service.cs", r.root)
     expect(parsed.knownSlugsByRoot.size).toBe(0)
     expect(parsed.files).toEqual([join(r.root, "src/service.cs")])
+  })
+
+  it("skips heredoc bodies so paths mentioned inside heredocs are not treated as read files", () => {
+    const r = repo()
+    const cmd = "cat <<'EOF'\nsrc/service.cs\nEOF\n"
+    expect(filesIn(cmd, r.root)).toEqual([])
+  })
+})
+
+describe("unborn HEAD and agy Stop loop-breaker recovery", () => {
+  it("flags long comments in an unborn-HEAD git repo on Stop", () => {
+    const root = mkdtempSync(join(tmpdir(), "chochin-unborn-"))
+    cleanups.push(() => rmSync(root, { recursive: true, force: true }))
+    execFileSync("git", ["init", "-q"], { cwd: root })
+    writeFileSync(join(root, ".chochin.yaml"), "comments:\n")
+    mkdirSync(join(root, "docs/chochin"), { recursive: true })
+    writeFileSync(join(root, "docs/chochin/tags.yaml"), "")
+    mkdirSync(join(root, "src"), { recursive: true })
+    writeFileSync(join(root, "src/a.ts"), "// one\n// two\n// three\nx()\n")
+
+    const res = onStop({ scope: { agentKey: "u1", sessionKey: "u1" }, workspaceDirs: [root] }, agyContext({ stateDir: stateDir() }))
+    expect(res.block).toBe(true)
+    expect(res.reason).toContain("src/a.ts:1")
+  })
+
+  it("clears agy lastStopBlock after a new edit so repeated prompts are not permanently suppressed", () => {
+    const r = repo().write("docs/chochin/adr/bad.md", record({ scope: ["nowhere/**"] }))
+    const dir = stateDir()
+    const payload = { conversationId: "agy-repeat", workspacePaths: [r.root], terminationReason: "NO_TOOL_CALL", lastUserInput: "" }
+
+    const first = JSON.parse(handleAgyEvent("stop", payload, { stateDir: dir, bundle: BUNDLE_PATH }))
+    expect(first.decision).toBe("continue")
+
+    const immediateRepeat = JSON.parse(handleAgyEvent("stop", payload, { stateDir: dir, bundle: BUNDLE_PATH }))
+    expect(immediateRepeat.decision).toBe("allow")
+
+    handleAgyEvent(
+      "pre-edit",
+      { conversationId: "agy-repeat", workspacePaths: [r.root], toolCall: { name: "edit_file", args: { Path: join(r.root, "src/service.cs") } } },
+      { stateDir: dir, bundle: BUNDLE_PATH },
+    )
+
+    const afterEdit = JSON.parse(handleAgyEvent("stop", payload, { stateDir: dir, bundle: BUNDLE_PATH }))
+    expect(afterEdit.decision).toBe("continue")
   })
 })
 

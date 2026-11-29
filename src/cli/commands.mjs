@@ -1,136 +1,55 @@
-#!/usr/bin/env node
 // @ts-check
-// Usage: chochin <command> — see USAGE below.
-import { existsSync, readFileSync, realpathSync } from "node:fs"
+import { readFileSync, realpathSync } from "node:fs"
 import { join, resolve as resolvePath } from "node:path"
-import { fileURLToPath } from "node:url"
-import { parseArgs } from "node:util"
-import { CliError, listFiles, repoRoot } from "./repo.mjs"
-import { NEXT_STEPS, init, repoList } from "./init.mjs"
-import { CONFIG_FILE, commentSettings, findRoot, locate } from "./config.mjs"
-import { findRecord, loadRecords } from "./load.mjs"
+import { CONFIG_FILE, commentSettings, findRoot, locate } from "../core/config.mjs"
+import { CliError } from "../core/errors.mjs"
+import { listFiles, repoRoot } from "../core/git.mjs"
+import { formatApplicable, formatLine, formatMarkdown } from "../records/format.mjs"
+import { lint } from "../records/lint.mjs"
+import { applicableTo, applicableToDiff, changedRecords, expandPaths, refs } from "../records/match.mjs"
+import { findRecord, loadRecords } from "../records/model.mjs"
+import { list, search } from "../records/search.mjs"
+import { createRecord, deprecate, resolve, setFields, supersede } from "../records/store.mjs"
+import { changedComments, formatBlock, longComments, whyComments } from "../scan/comments.mjs"
+import { addTag, editTag, mergeTag, removeTag } from "../vocab/mutate.mjs"
+import { GENERIC_WORDS } from "../vocab/stem.mjs"
 import {
-  applicableTo,
-  applicableToDiff,
-  changedRecords,
-  formatApplicable,
-  formatLine,
-  formatMarkdown,
-  list,
-  expandPaths,
-  refs,
-  search,
-} from "./query.mjs"
-import { createRecord, deprecate, resolve, setFields, supersede } from "./write.mjs"
-import { lint } from "./lint.mjs"
-import { changedComments, formatBlock, longComments, whyComments } from "./comments.mjs"
-import {
-  GENERIC_WORDS,
-  addTag,
   assertKnownTags,
-  editTag,
   formatSuggestions,
   loadVocabulary,
-  mergeTag,
   nonKeywords,
-  removeTag,
   suggestTags,
   tagUsage,
-} from "./tags.mjs"
-import { main as agyHook } from "./hooks/adapters/agy.mjs"
-import { main as claudeHook } from "./hooks/adapters/claude.mjs"
-import { USAGE } from "./usage.mjs"
+} from "../vocab/vocabulary.mjs"
+import { NEXT_STEPS, init, repoList } from "./init.mjs"
 
-const HOOK_EVENTS = new Set(["session-start", "pre-edit", "post-read", "pre-invocation", "stop"])
-/** @type {Record<string, (event: string) => void>} */
-const HOOK_HARNESSES = { claude: claudeHook, agy: agyHook }
+/** @typedef {{ cwd: string, out: (line: string) => void, err: (line: string) => void, today?: Date }} Io */
 
-
-/** @type {Record<string, import("node:util").ParseArgsConfig["options"]>} */
-const OPTIONS = {
-  list: { tag: { type: "string", multiple: true }, status: { type: "string" } },
-  search: { tag: { type: "string", multiple: true }, status: { type: "string" } },
-  for: { diff: { type: "string" }, markdown: { type: "boolean" }, "link-base": { type: "string" } },
-  show: {},
-  refs: {},
-  new: { tags: { type: "string" }, status: { type: "string" }, supersedes: { type: "string" } },
-  supersede: {},
-  set: {
-    tags: { type: "string" },
-    scope: { type: "string", multiple: true },
-    exemplar: { type: "string", multiple: true },
-    "no-exemplars": { type: "boolean" },
-  },
-  deprecate: { reason: { type: "string" } },
-  resolve: {},
-  lint: { base: { type: "string" } },
-  comments: { diff: { type: "string" }, why: { type: "boolean" } },
-  init: {},
-  repos: {},
-  "tags list": {},
-  "tags suggest": {},
-  "tags add": { covers: { type: "string" }, keywords: { type: "string" } },
-  "tags edit": { covers: { type: "string" }, add: { type: "string" }, remove: { type: "string" } },
-  "tags merge": {},
-  "tags remove": {},
+/** @param {string} cwd @param {string[]} paths */
+function locatePaths(cwd, paths) {
+  const found = paths.map((p) => {
+    const at = locate(cwd, p)
+    if (!at) throw new CliError(`${p} isn't inside an ADR repo (no ${CONFIG_FILE} at its git root)`, 1)
+    return at
+  })
+  const root = found[0].root
+  if (found.some((at) => at.root !== root)) throw new CliError("the paths are in different repos; run chochin once per repo", 2)
+  return { root, rels: found.map((at) => at.rel) }
 }
 
 /**
- * @typedef {{ cwd: string, out: (line: string) => void, err: (line: string) => void, today?: Date }} Io
- */
-
-/** @param {string[]} argv @param {Io} io @returns {number} exit code */
-export function run(argv, io) {
-  if (argv[0] === "-C") {
-    const dir = argv[1] === undefined ? "" : resolvePath(io.cwd, argv[1])
-    if (!dir || !existsSync(dir)) {
-      io.err(`-C needs an existing directory\n\n${USAGE}`)
-      return 2
-    }
-    return run(argv.slice(2), { ...io, cwd: dir })
-  }
-  let [command, ...rest] = argv
-  if (command === "tags") {
-    const sub = rest[0] === undefined || rest[0].startsWith("-") ? "list" : rest.shift()
-    command = `tags ${sub}`
-  }
-  if (!command) {
-    io.err(USAGE)
-    return 2
-  }
-  if (command === "help" || command === "--help" || command === "-h") {
-    io.out(USAGE)
-    return 0
-  }
-  const options = OPTIONS[command]
-  if (!options) {
-    io.err(`Unknown command: ${command}\n\n${USAGE}`)
-    return 2
-  }
-  /** @type {{ values: Record<string, any>, positionals: string[] }} */
-  let args
-  try {
-    args = parseArgs({ args: rest, options, allowPositionals: true, strict: true })
-  } catch (e) {
-    io.err(`${/** @type {Error} */ (e).message}\n\n${USAGE}`)
-    return 2
-  }
-  try {
-    return dispatch(command, args.values, args.positionals, io)
-  } catch (e) {
-    if (e instanceof CliError) {
-      io.err(e.code === 2 ? `${e.message}\n\n${USAGE}` : e.message)
-      return e.code
-    }
-    throw e
-  }
-}
-
-/**
+ * Dispatches a parsed CLI command.
  * @param {string} command @param {Record<string, any>} values @param {string[]} positionals @param {Io} io
+ * @returns {number}
  */
-function dispatch(command, values, positionals, io) {
-  const cwd = realpathSync.native(io.cwd)
+export function dispatch(command, values, positionals, io) {
+  let cwd
+  try {
+    cwd = realpathSync.native(io.cwd)
+  } catch {
+    throw new CliError(`working directory does not exist: ${io.cwd}`, 1)
+  }
+
   if (command === "repos") {
     if (positionals.length > 0) throw new CliError("repos takes no arguments", 2)
     const lines = repoList(cwd)
@@ -138,6 +57,7 @@ function dispatch(command, values, positionals, io) {
     lines.forEach((line) => io.out(line))
     return 0
   }
+
   if (command === "init") {
     if (positionals.length === 0) {
       try {
@@ -165,10 +85,12 @@ function dispatch(command, values, positionals, io) {
     NEXT_STEPS.forEach((line) => io.out(line))
     return 0
   }
+
   const takesPaths = (command === "for" || command === "comments") && positionals.length > 0 && values.diff === undefined && !values.why
   const located = takesPaths ? locatePaths(cwd, positionals) : null
   const root = located?.root ?? findRoot(cwd)
   if (!root) throw new CliError(`not inside an ADR repo (no ${CONFIG_FILE} at the git root); cd into one or pass -C <dir>`, 1)
+
   /** @param {number} n */
   const expect = (n) => {
     if (positionals.length !== n) throw new CliError(`${command} takes ${n} argument(s)`, 2)
@@ -273,7 +195,8 @@ function dispatch(command, values, positionals, io) {
         io.out(`Tags ranked for ${record.slug}, by the words of theirs it uses:`)
         formatSuggestions(vocab, suggestTags(vocab, record, records)).forEach((line) => io.out(`  ${line}`))
       }
-      const fields = setFields(root, cwd, positionals[0], values)
+      const { fields, warnings } = setFields(root, cwd, positionals[0], values)
+      warnings.forEach((w) => io.err(`warn: ${w}`))
       io.out(`${positionals[0]}: set ${fields.join(", ")}`)
       return 0
     }
@@ -359,73 +282,4 @@ function dispatch(command, values, positionals, io) {
     }
   }
   throw new CliError(`Unknown command: ${command}`, 2)
-}
-
-/**
- * The repo that a command's paths are in, and their paths in it, so `chochin for ../other/src/x.ts` needs no -C.
- * @param {string} cwd @param {string[]} paths
- */
-function locatePaths(cwd, paths) {
-  const found = paths.map((p) => {
-    const at = locate(cwd, p)
-    if (!at) throw new CliError(`${p} isn't inside an ADR repo (no ${CONFIG_FILE} at its git root)`, 1)
-    return at
-  })
-  const root = found[0].root
-  if (found.some((at) => at.root !== root)) throw new CliError("the paths are in different repos; run chochin once per repo", 2)
-  return { root, rels: found.map((at) => at.rel) }
-}
-
-/** @param {string[]} hookArgs */
-function runHookCommand(hookArgs) {
-  /** @type {{ values: { harness?: string }, positionals: string[] }} */
-  let parsed
-  try {
-    parsed = parseArgs({
-      args: hookArgs,
-      options: { harness: { type: "string", default: "claude" } },
-      allowPositionals: true,
-      strict: true,
-    })
-  } catch (e) {
-    process.stderr.write(`${/** @type {Error} */ (e).message}\n`)
-    process.exitCode = 1
-    return
-  }
-  const event = parsed.positionals[0] ?? ""
-  const harness = parsed.values.harness ?? "claude"
-  if (!HOOK_EVENTS.has(event)) {
-    process.stderr.write(`Unknown hook "${event}"; expected one of: ${[...HOOK_EVENTS].join(", ")}\n`)
-    process.exitCode = 1
-    return
-  }
-  const handler = HOOK_HARNESSES[harness]
-  if (!handler) {
-    process.stderr.write(`Unknown harness "${harness}"; expected one of: ${Object.keys(HOOK_HARNESSES).join(", ")}\n`)
-    process.exitCode = 1
-    return
-  }
-  handler(event)
-}
-
-function isMain() {
-  if (!process.argv[1]) return false
-  try {
-    return realpathSync.native(process.argv[1]) === realpathSync.native(fileURLToPath(import.meta.url))
-  } catch {
-    return false
-  }
-}
-
-if (isMain()) {
-  const args = process.argv.slice(2)
-  if (args[0] !== "hook") {
-    process.exitCode = run(args, {
-      cwd: process.cwd(),
-      out: (line) => process.stdout.write(line + "\n"),
-      err: (line) => process.stderr.write(line + "\n"),
-    })
-  } else {
-    runHookCommand(args.slice(1))
-  }
 }

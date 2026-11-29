@@ -3,7 +3,7 @@ import { execFileSync } from "node:child_process"
 import { mkdtempSync, mkdirSync, writeFileSync, rmSync, readFileSync, realpathSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
-import { run } from "../src/cli.mjs"
+import { run } from "../src/cli/index.mjs"
 
 const GIT_ENV = {
   ...process.env,
@@ -96,7 +96,7 @@ export function makeRepo() {
   repo.git("init", "-q", "-b", "main")
   repo.write(".chochin.yaml", "comments:\n  rule: RULES.md\n")
   repo.write("RULES.md", "# Rules\n")
-  repo.write("docs/adr/tags.yaml", TAGS)
+  repo.write("docs/chochin/tags.yaml", TAGS)
   repo.write("src/service.cs", "class Service {\n  void DeleteAsync() {}\n}\n")
   repo.write(".gitignore", "ignored/\n")
   return repo.commit("init")

@@ -18,11 +18,6 @@ import { join } from "node:path"
  *   realpathKey?: string,
  * }} PendingItem
  *
- * `shown` holds records, stale markers, and path-scoped rules already delivered to this agent, keyed by repo (`seen`).
- * `flagged` holds long comments already flagged by Stop, keyed by repo and content hash.
- * `roots` holds repos edited during the session so Stop checks them.
- * `pending` holds structured briefings queued for deferred delivery (e.g. `agy` PreInvocation).
- * `lastStopBlock` holds a hash of the last Stop block reason + turn input to prevent Stop loops if a harness omits continuation flags.
  * @typedef {{ shown: string[], flagged: string[], roots: string[], pending: PendingItem[], lastStopBlock?: string }} State
  */
 
@@ -65,8 +60,7 @@ function defaultStateDir() {
 }
 
 /**
- * Ensures `dir` exists and, when using the default per-user tmp dir on POSIX, verifies it is a real
- * directory owned by the current user (preventing symlink or pre-creation hijacking in shared /tmp).
+ * Ensures `dir` exists and, when using the default per-user tmp dir on POSIX, verifies ownership.
  * @param {string | undefined} stateDir @param {boolean} create
  * @returns {string | null}
  */
@@ -92,11 +86,7 @@ function sessionFile(dir, scopeKey) {
   return join(dir, `chochin-session-${hash}.json`)
 }
 
-/**
- * Acquires an exclusive directory lock with stale-lock recovery (atomic rename before remove).
- * Throws if the lock cannot be acquired within the retry budget so hooks fail open without unlocked writes.
- * @param {string} lockDir
- */
+/** @param {string} lockDir */
 function acquireLock(lockDir) {
   const deadline = Date.now() + LOCK_TIMEOUT_MS
   for (;;) {
@@ -116,7 +106,7 @@ function acquireLock(lockDir) {
         continue
       }
     } catch {
-      // Lock was released or moved by another process; retry acquisition.
+      // Lock was released or moved concurrently; retry acquisition.
     }
     if (Date.now() >= deadline) {
       throw new Error(`chochin: timed out waiting for session lock ${lockDir}`)
@@ -129,9 +119,7 @@ function acquireLock(lockDir) {
 function releaseLock(lockDir) {
   try {
     rmSync(lockDir, { recursive: true, force: true })
-  } catch {
-    // Ignore cleanup errors on unlock.
-  }
+  } catch {}
 }
 
 /** @param {string} path @returns {State} */
@@ -144,10 +132,7 @@ function readStateFile(path) {
   }
 }
 
-/**
- * Writes state atomically via temp file + rename, retrying briefly on Windows EPERM/EACCES.
- * @param {string} path @param {State} state
- */
+/** @param {string} path @param {State} state */
 function writeStateAtomic(path, state) {
   const tmp = `${path}.tmp.${process.pid}.${Date.now()}.${Math.random().toString(36).slice(2, 8)}`
   try {
@@ -174,8 +159,7 @@ function writeStateAtomic(path, state) {
 }
 
 /**
- * Runs `fn` with exclusive locked access to the state for `scopeKey`, persisting any mutations atomically.
- * When `scopeKey` is null or empty, runs `fn` on a fresh ephemeral in-memory state with no lock or disk I/O.
+ * Runs `fn` with exclusive locked access to `scopeKey`'s state and persists mutations atomically.
  * @template T
  * @param {string | null | undefined} scopeKey
  * @param {(state: State) => T} fn
@@ -200,7 +184,7 @@ export function withSession(scopeKey, fn, stateDir) {
 }
 
 /**
- * Reads a lock-free snapshot of the state for `scopeKey` (for doing slow FS/git work outside `withSession`).
+ * Reads a lock-free snapshot of `scopeKey`'s state for slow FS/git work outside `withSession`.
  * @param {string | null | undefined} scopeKey
  * @param {string} [stateDir]
  * @returns {State}
@@ -212,22 +196,18 @@ export function readSession(scopeKey, stateDir) {
   return readStateFile(sessionFile(dir, scopeKey))
 }
 
-/** The state key for something in a repo: two repos can hold records, or rules, of the same name. @param {string} root @param {string} key */
+/** Repo-scoped deduplication key. @param {string} root @param {string} key */
 export function seen(root, key) {
   return `${root}\0${key}`
 }
 
-/** Marks records the agent already knows, so no hook tells it about them. @param {State} state @param {string} root @param {string[]} slugs */
+/** Marks records the agent already read/showed so no hook briefs them again. @param {State} state @param {string} root @param {string[]} slugs */
 export function noteKnown(state, root, slugs) {
   if (slugs.length === 0) return
   state.shown = [...new Set([...state.shown, ...slugs.map((slug) => seen(root, slug))])]
 }
 
-/**
- * Clears an agent's shown & pending state (e.g. after compaction), keeping session-level `roots` and `flagged`.
- * @param {string | null | undefined} agentKey
- * @param {string} [stateDir]
- */
+/** Clears an agent's shown & pending state (e.g. after compaction). @param {string | null | undefined} agentKey @param {string} [stateDir] */
 export function clearAgentState(agentKey, stateDir) {
   if (!agentKey) return
   withSession(

@@ -14,7 +14,7 @@ function repo() {
 
 describe("tags", () => {
   it("lists the vocabulary with record counts", () => {
-    const r = repo().write("docs/adr/a.md", record({ tags: ["auth"] }))
+    const r = repo().write("docs/chochin/adr/a.md", record({ tags: ["auth"] }))
     const { code, out } = r.cli("tags")
     expect(code).toBe(0)
     expect(out.split("\n")).toEqual([
@@ -33,7 +33,7 @@ describe("tags", () => {
 describe("tags suggest", () => {
   it("ranks tags by matched words, and matches a hyphenated keyword across a space", () => {
     const r = repo().write(
-      "docs/adr/a.md",
+      "docs/chochin/adr/a.md",
       record({ decision: "The pipeline sends the client key; a JWT token is refused at this route." }),
     )
     expect(r.cli("tags", "suggest", "a").out.split("\n")).toEqual([
@@ -46,9 +46,13 @@ describe("tags suggest", () => {
     ])
   })
 
-  it("matches whole words only", () => {
-    const r = repo().write("docs/adr/a.md", record({ decision: "Batched tokens. Then more." }))
-    expect(r.cli("tags", "suggest", "a").out).toBe("No tag matches; add one with chochin tags add.")
+  it("matches whole words with stemming while rejecting partial substrings", () => {
+    const r = repo()
+      .write("docs/chochin/adr/inflected.md", record({ decision: "Batched tokens. Then more." }))
+      .write("docs/chochin/adr/substr.md", record({ decision: "Subtokenization and catalog. Then more." }))
+    expect(r.cli("tags", "suggest", "inflected").out).toContain("auth  1  token")
+    expect(r.cli("tags", "suggest", "inflected").out).toContain("batching  1  batch")
+    expect(r.cli("tags", "suggest", "substr").out).toBe("No tag matches; add one with chochin tags add.")
   })
 
   it("exits 1 on an unknown record", () => {
@@ -62,7 +66,7 @@ describe("tags add", () => {
     const { code, out } = r.cli("tags", "add", "caching", "--covers", "what is cached: where", "--keywords", "CDN, jwt ,cdn")
     expect(code).toBe(0)
     expect(out).toContain('note: "jwt" is also on: access-control, auth')
-    const text = r.read("docs/adr/tags.yaml")
+    const text = r.read("docs/chochin/tags.yaml")
     expect(text.startsWith("# vocabulary\n")).toBe(true)
     expect(text).toContain('caching:\n  covers: "what is cached: where"\n  keywords:\n    - cdn\n    - jwt\n')
     expect(text.indexOf("batching:")).toBeLessThan(text.indexOf("caching:"))
@@ -88,13 +92,13 @@ describe("tags edit", () => {
   it("changes covers and keywords in place", () => {
     const r = repo()
     expect(r.cli("tags", "edit", "api", "--covers", "HTTP shapes", "--add", "patch", "--remove", "route").code).toBe(0)
-    expect(r.read("docs/adr/tags.yaml")).toContain("api:\n  covers: HTTP shapes\n  keywords:\n    - endpoint\n    - patch\n")
+    expect(r.read("docs/chochin/tags.yaml")).toContain("api:\n  covers: HTTP shapes\n  keywords:\n    - endpoint\n    - patch\n")
   })
 
   it("writes every tag's keywords one per line, sorted, so concurrent additions merge", () => {
     const r = repo()
     expect(r.cli("tags", "edit", "api", "--add", "cors,openapi").code).toBe(0)
-    const text = r.read("docs/adr/tags.yaml")
+    const text = r.read("docs/chochin/tags.yaml")
     expect(text).toContain("api:\n  covers: HTTP surfaces\n  keywords:\n    - cors\n    - endpoint\n    - openapi\n    - route\n")
     expect(text).toContain("auth:\n  covers: who the caller is\n  keywords:\n    - client-key\n    - jwt\n    - token\n")
   })
@@ -104,7 +108,7 @@ describe("tags edit", () => {
     const { code, out } = r.cli("tags", "edit", "auth", "--add", "tokens,idp")
     expect(code).toBe(0)
     expect(out).toContain('note: "tokens" already finds auth; not added')
-    expect(r.read("docs/adr/tags.yaml")).toContain("keywords:\n    - client-key\n    - idp\n    - jwt\n    - token\n")
+    expect(r.read("docs/chochin/tags.yaml")).toContain("keywords:\n    - client-key\n    - idp\n    - jwt\n    - token\n")
   })
 
   it("refuses a generic word", () => {
@@ -124,15 +128,15 @@ describe("tags edit", () => {
 describe("tags merge", () => {
   it("retags records and folds keywords plus the old name into the target", () => {
     const r = repo()
-      .write("docs/adr/one.md", record({ tags: ["batching", "api"] }))
-      .write("docs/adr/both.md", record({ tags: ["api", "auth"] }))
-      .write("docs/adr/other.md", record({ tags: ["access-control"] }))
+      .write("docs/chochin/adr/one.md", record({ tags: ["batching", "api"] }))
+      .write("docs/chochin/adr/both.md", record({ tags: ["api", "auth"] }))
+      .write("docs/chochin/adr/other.md", record({ tags: ["access-control"] }))
     const { code, out } = r.cli("tags", "merge", "api", "auth")
     expect(code).toBe(0)
     expect(out).toBe("merged api into auth; 2 record(s) retagged")
-    expect(r.read("docs/adr/one.md")).toContain("tags: [batching, auth]")
-    expect(r.read("docs/adr/both.md")).toContain("tags: [auth]")
-    const vocab = r.read("docs/adr/tags.yaml")
+    expect(r.read("docs/chochin/adr/one.md")).toContain("tags: [batching, auth]")
+    expect(r.read("docs/chochin/adr/both.md")).toContain("tags: [auth]")
+    const vocab = r.read("docs/chochin/tags.yaml")
     expect(vocab).not.toMatch(/^api:/m)
     expect(vocab).toContain(
       "auth:\n  covers: who the caller is\n  keywords:\n    - api\n    - client-key\n    - endpoint\n    - jwt\n    - route\n    - token\n",
@@ -141,10 +145,10 @@ describe("tags merge", () => {
   })
 
   it("renames when the target doesn't exist", () => {
-    const r = repo().write("docs/adr/one.md", record({ tags: ["api"] }))
+    const r = repo().write("docs/chochin/adr/one.md", record({ tags: ["api"] }))
     expect(r.cli("tags", "merge", "api", "api-design").out).toBe("renamed api into api-design; 1 record(s) retagged")
-    expect(r.read("docs/adr/one.md")).toContain("tags: [api-design]")
-    expect(r.read("docs/adr/tags.yaml")).toContain("api-design:\n  covers: HTTP surfaces\n  keywords:\n    - api\n    - endpoint\n    - route\n")
+    expect(r.read("docs/chochin/adr/one.md")).toContain("tags: [api-design]")
+    expect(r.read("docs/chochin/tags.yaml")).toContain("api-design:\n  covers: HTTP surfaces\n  keywords:\n    - api\n    - endpoint\n    - route\n")
   })
 
   it("exits 1 on an unknown source", () => {
@@ -154,21 +158,21 @@ describe("tags merge", () => {
 
 describe("tags remove", () => {
   it("removes an unused tag and refuses a used one", () => {
-    const r = repo().write("docs/adr/one.md", record({ tags: ["api"] }))
+    const r = repo().write("docs/chochin/adr/one.md", record({ tags: ["api"] }))
     expect(r.cli("tags", "remove", "api").code).toBe(1)
     expect(r.cli("tags", "remove", "batching").code).toBe(0)
-    expect(r.read("docs/adr/tags.yaml")).not.toContain("batching:")
+    expect(r.read("docs/chochin/tags.yaml")).not.toContain("batching:")
   })
 })
 
 describe("search through tags", () => {
   it("scores a keyword like a Decision hit, below a title hit, and says which tag", () => {
     const r = repo()
-      .write("docs/adr/in-title.md", record({ tags: ["batching"], date: "2026-01-01", title: "JWT rules" }))
-      .write("docs/adr/in-decision.md", record({ tags: ["batching"], date: "2026-08-15", decision: "Validate the JWT here. More." }))
-      .write("docs/adr/via-auth.md", record({ tags: ["auth"], date: "2026-09-01" }))
-      .write("docs/adr/via-acl.md", record({ tags: ["access-control"], date: "2026-08-01" }))
-      .write("docs/adr/unrelated.md", record({ tags: ["api"] }))
+      .write("docs/chochin/adr/in-title.md", record({ tags: ["batching"], date: "2026-01-01", title: "JWT rules" }))
+      .write("docs/chochin/adr/in-decision.md", record({ tags: ["batching"], date: "2026-08-15", decision: "Validate the JWT here. More." }))
+      .write("docs/chochin/adr/via-auth.md", record({ tags: ["auth"], date: "2026-09-01" }))
+      .write("docs/chochin/adr/via-acl.md", record({ tags: ["access-control"], date: "2026-08-01" }))
+      .write("docs/chochin/adr/unrelated.md", record({ tags: ["api"] }))
     expect(r.cli("search", "jwt").out.split("\n")).toEqual([
       "in-title  [accepted]  JWT rules — Do the thing.",
       "via-auth  [accepted]  A title — Do the thing.  (via tag auth)",
@@ -178,12 +182,12 @@ describe("search through tags", () => {
   })
 
   it("matches a plural against a singular keyword", () => {
-    const r = repo().write("docs/adr/via-auth.md", record({ tags: ["auth"] }))
+    const r = repo().write("docs/chochin/adr/via-auth.md", record({ tags: ["auth"] }))
     expect(r.cli("search", "tokens").out.split("\n")[0]).toBe("via-auth  [accepted]  A title — Do the thing.  (via tag auth)")
   })
 
   it("matches -ed and -ing forms against the base keyword", () => {
-    const r = repo().write("docs/adr/via-api.md", record({ tags: ["api"] })).write("docs/adr/via-batching.md", record({ tags: ["batching"] }))
+    const r = repo().write("docs/chochin/adr/via-api.md", record({ tags: ["api"] })).write("docs/chochin/adr/via-batching.md", record({ tags: ["batching"] }))
     expect(r.cli("search", "routed").out.split("\n")[0]).toBe("via-api  [accepted]  A title — Do the thing.  (via tag api)")
     expect(r.cli("search", "exporting").out.split("\n")[0]).toBe("via-batching  [accepted]  A title — Do the thing.  (via tag batching)")
     expect(r.cli("search", "batched").out.split("\n")[0]).toBe("via-batching  [accepted]  A title — Do the thing.  (via tag batching)")
@@ -191,7 +195,7 @@ describe("search through tags", () => {
   })
 
   it("names the words that aren't keywords, skipping generic ones, with how to add one", () => {
-    const r = repo().write("docs/adr/via-auth.md", record({ tags: ["auth"] }))
+    const r = repo().write("docs/chochin/adr/via-auth.md", record({ tags: ["auth"] }))
     const lines = r.cli("search", "the", "jwt", "idp", "session").out.split("\n")
     expect(lines[0]).toBe("via-auth  [accepted]  A title — Do the thing.  (via tag auth)")
     expect(lines.at(-1)).toBe(
@@ -200,7 +204,7 @@ describe("search through tags", () => {
   })
 
   it("says when nothing matches", () => {
-    const r = repo().write("docs/adr/a.md", record({ tags: ["auth"] }))
+    const r = repo().write("docs/chochin/adr/a.md", record({ tags: ["auth"] }))
     expect(r.cli("search", "jwt").out).not.toContain("Not keywords")
     expect(r.cli("search", "zustand").out.split("\n")[0]).toBe("No records match.")
   })

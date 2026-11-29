@@ -1,15 +1,15 @@
 // @ts-check
-/** The `chochin help` text, also quoted by the session-start hook, so a command is described in one place. */
+/** The `chochin help` text, also quoted by the session-start hook so each command is described once. */
 export const USAGE = `Usage: chochin [-C <dir>] <command>
 
   repos                                 the git repos up to two levels below, then the one holding this
                                         folder, numbered and marked "uses chochin" or "not set up"
   init [<dir>...]                       set up the git repo holding each <dir> (default: this one):
-                                        .chochin.yaml and tags.yaml; never overwrites a file
+                                        .chochin.yaml and docs/chochin/tags.yaml; never overwrites a file
 
   list [--tag t]... [--status s]        records, newest first (default status: accepted,undecided)
   search <text> [--tag t]... [--status s]
-                                        records ranked by title, Decision/Context or tag keyword, then body hits
+                                        records ranked by title, Decision/Context/Reuse or tag keyword, then body hits
   for <path>...                         records that apply to these files (scope or marker)
   for --diff <ref>                      records that apply to the changes since the merge base with <ref>
   for --diff <ref> --markdown [--link-base <url>]
@@ -18,12 +18,12 @@ export const USAGE = `Usage: chochin [-C <dir>] <command>
   show <slug>...                        a record in full, after its file path
   refs <slug>                           every in-code marker for a record
   new <slug> [--status undecided] [--supersedes <old>]
-                                        write an untagged record template to docs/adr/<slug>.md, and name
-                                        the records its slug's words already find
+                                        write an untagged record template to docs/chochin/adr/<slug>.md, and
+                                        name the records its slug's words already find
   supersede <old> <new>                 mark <old> superseded by <new>, linking both sides
   set <slug> [--tags a,b] [--scope <glob>]... [--exemplar <path>[#symbol]]... [--no-exemplars]
                                         replace a record's tags, scope or exemplars, validated first;
-                                        --tags prints the tag ranking and refuses a tag none of whose
+                                        --tags prints the tag ranking and warns when none of a tag's
                                         words appear in the record
   deprecate <slug> --reason "<text>"    withdraw a record with no replacement
   resolve <slug>                        turn an undecided record into an accepted template to fill in
@@ -48,12 +48,10 @@ export const USAGE = `Usage: chochin [-C <dir>] <command>
 (or a plural, -ed or -ing form of one) also finds that tag's records, counting like a Decision hit. search then names the
 terms that found no tag: add one to a tag once it led you to a record another way.`
 
-/** The commands that read the records, quoted from USAGE, each with its description lines. */
 const READ_COMMANDS = ["list", "search", "for", "show", "refs"]
 
 /**
- * USAGE's entries for the read commands, formatted with `cliCmd` so SessionStart briefings show the exact
- * command to invoke in the active harness.
+ * Extracts read-command entries from USAGE formatted with `cliCmd` for SessionStart briefings.
  * @param {string} [cliCmd]
  */
 export function readCommands(cliCmd = "chochin") {

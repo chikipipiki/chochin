@@ -1,260 +1,25 @@
 // @ts-check
-// Single generalized hook core shared by all harness adapters (Claude Code, Antigravity `agy`, etc.).
-import { existsSync, realpathSync } from "node:fs"
-import { join, relative, sep } from "node:path"
-import { blockKey, changedComments, formatBlock } from "../comments.mjs"
-import { CONFIG_FILE, findRoot, locate, readConfig } from "../config.mjs"
-import { lint } from "../lint.mjs"
-import { loadRecords, recordDir, status } from "../load.mjs"
-import { applicableTo, formatLine } from "../query.mjs"
-import { git, reposUnder } from "../repo.mjs"
-import { readCommands } from "../usage.mjs"
+// Thin lifecycle hook orchestrators shared by all harness adapters.
+import { existsSync } from "node:fs"
+import { join } from "node:path"
+import { readCommands } from "../cli/usage.mjs"
+import { CONFIG_FILE, findRoot, locate, readConfig, recordDir } from "../core/config.mjs"
+import { git } from "../core/git.mjs"
+import { lint } from "../records/lint.mjs"
+import { blockKey, changedComments, formatBlock } from "../scan/comments.mjs"
+import { computeBriefingItems, enqueue, flush, renderItems } from "./briefing.mjs"
 import { matchScopedRules } from "./rules.mjs"
-import { clearAgentState, noteKnown, readSession, seen, withSession } from "./session.mjs"
 import { parseShellCommand } from "./shell.mjs"
+import { clearAgentState, noteKnown, readSession, seen, withSession } from "./state.mjs"
+import { canonicalDirs, locateRepos } from "./workspace.mjs"
+
+/** @typedef {import("./briefing.mjs").HarnessContext} HarnessContext */
+/** @typedef {import("./briefing.mjs").SessionScope} SessionScope */
+/** @typedef {import("./state.mjs").PendingItem} PendingItem */
+/** @typedef {import("./state.mjs").State} State */
 
 /**
- * @typedef {{
- *   harness: "claude" | "agy",
- *   cliCmd: string,
- *   skillName: string,
- *   delivery: "inline" | "deferred",
- *   nativeRuleDirs: string[],
- *   stateDir?: string,
- * }} HarnessContext
- *
- * @typedef {{
- *   agentKey: string | null,
- *   sessionKey: string | null,
- * }} SessionScope
- *
- * @typedef {import("./session.mjs").PendingItem} PendingItem
- * @typedef {import("./session.mjs").State} State
- */
-
-/** @param {string} path */
-function isChochinRoot(path) {
-  if (!existsSync(join(path, CONFIG_FILE))) return false
-  const root = findRoot(path)
-  return root !== null && relative(realpathSync.native(path), root) === ""
-}
-
-/**
- * Deduplicates workspace directories by canonical native realpath, skipping missing/unreadable dirs.
- * @param {string[]} dirs
- * @returns {string[]}
- */
-function canonicalDirs(dirs) {
-  /** @type {string[]} */
-  const out = []
-  /** @type {Set<string>} */
-  const seenDirs = new Set()
-  for (const dir of dirs) {
-    if (!dir) continue
-    try {
-      const real = realpathSync.native(dir)
-      if (!seenDirs.has(real)) {
-        seenDirs.add(real)
-        out.push(real)
-      }
-    } catch {
-      // Directory does not exist or is unreadable.
-    }
-  }
-  return out
-}
-
-/**
- * Locates opted-in Chochin repos holding or up to two levels below `workspaceDirs`.
- * @param {string[]} workspaceDirs
- * @returns {{ root: string, label: string | null }[]}
- */
-export function locateRepos(workspaceDirs) {
-  const dirs = canonicalDirs(workspaceDirs)
-  /** @type {{ root: string, label: string | null, isHome: boolean }[]} */
-  const found = []
-  /** @type {Set<string>} */
-  const seenRoots = new Set()
-
-  for (const dir of dirs) {
-    const root = findRoot(dir)
-    if (root && !seenRoots.has(root)) {
-      seenRoots.add(root)
-      found.push({ root, label: null, isHome: true })
-    }
-    const below = reposUnder(dir, 2, isChochinRoot).sort()
-    for (const path of below) {
-      const subRoot = realpathSync.native(path)
-      if (seenRoots.has(subRoot)) continue
-      seenRoots.add(subRoot)
-      const rel = relative(dir, path).split(sep).join("/")
-      found.push({ root: subRoot, label: dirs.length > 1 ? subRoot : rel, isHome: false })
-    }
-  }
-
-  const homeCount = found.filter((r) => r.isHome).length
-  return found.map(({ root, label, isHome }) => ({
-    root,
-    label: isHome ? (homeCount > 1 ? root : null) : label,
-  }))
-}
-
-/**
- * Computes fresh ADR, stale-marker, and (optionally) scoped-rule items for `rels` in `root`.
- * Runs strictly outside `withSession` so FS/YAML/glob work never holds the session lock.
- *
- * @param {string} root
- * @param {string[]} rels
- * @param {Set<string>} shownSet
- * @param {{ includeRules?: boolean, nativeRuleDirs?: string[], isShell?: boolean }} [opts]
- * @returns {{ items: PendingItem[], silentShownKeys: string[] }}
- */
-export function computeBriefingItems(root, rels, shownSet, opts = {}) {
-  const { includeRules = true, nativeRuleDirs = [], isShell = false } = opts
-  /** @type {PendingItem[]} */
-  const items = []
-  /** @type {string[]} */
-  const silentShownKeys = []
-
-  if (rels.length > 0) {
-    const { applicable, stale } = applicableTo(root, loadRecords(root), rels)
-    for (const { record, reasons } of applicable) {
-      const key = seen(root, record.slug)
-      if (shownSet.has(key)) continue
-      items.push({
-        key,
-        kind: "adr",
-        root,
-        line: `  ${formatLine(record)}  (${record.file}; ${reasons.join("; ")})`,
-        status: status(record),
-        file: record.file,
-      })
-    }
-    for (const { marker, record } of stale) {
-      const key = seen(root, `stale:${marker.file}:${marker.slug}`)
-      if (shownSet.has(key)) continue
-      const next = record.fm["superseded-by"]
-      const where = status(record) === "superseded" && next ? `superseded by ${next}` : status(record)
-      items.push({
-        key,
-        kind: "stale",
-        root,
-        line: `  stale marker ${marker.file}:${marker.line} names ${marker.slug} (${where}); migrate it while you're here`,
-      })
-    }
-    if (includeRules) {
-      const matched = matchScopedRules(root, rels, {
-        shown: shownSet,
-        nativeRuleDirs: isShell ? [] : nativeRuleDirs,
-      })
-      items.push(...matched.items)
-      silentShownKeys.push(...matched.silentShownKeys)
-    }
-  }
-
-  return { items, silentShownKeys }
-}
-
-/**
- * Renders briefing lines, contextual footers, and scoped rule blocks strictly for the surviving `items`.
- * @param {PendingItem[]} items
- * @param {HarnessContext} ctx
- * @param {{ mode?: "read" | "edit", rel?: string }} [opts]
- * @returns {string | null}
- */
-export function renderItems(items, ctx, opts = {}) {
-  const adrItems = items.filter((i) => i.kind === "adr")
-  const staleItems = items.filter((i) => i.kind === "stale")
-  const ruleItems = items.filter((i) => i.kind === "rule")
-  if (adrItems.length === 0 && staleItems.length === 0 && ruleItems.length === 0) return null
-
-  const out = []
-  if (adrItems.length > 0 || staleItems.length > 0) {
-    if (opts.mode === "edit") {
-      out.push(
-        `Edit paused once: read the records that apply to ${opts.rel || "this file"} (full record: read the file path shown or run \`${ctx.cliCmd} show <slug>\`), then send the edit again, changed if it needs to be. These won't pause an edit again this session (\`${ctx.cliCmd} for <path>\` lists them).`,
-      )
-    } else {
-      out.push(
-        `Records that apply to what you just read (each is told once; full record: read the file path shown or run \`${ctx.cliCmd} show <slug>\`; \`${ctx.cliCmd} for <path>\` lists them again):`,
-      )
-    }
-    for (const item of adrItems) if (item.line) out.push(item.line)
-    for (const item of staleItems) if (item.line) out.push(item.line)
-    if (adrItems.some((i) => i.status === "accepted")) {
-      out.push(
-        `Follow the accepted records. If the change would contradict one, stop and ask; changing it means superseding it (${ctx.skillName} skill).`,
-      )
-    }
-    if (adrItems.some((i) => i.status === "undecided")) {
-      out.push(
-        `An undecided record is an open question. A change that builds one of its options settles it, even when the request names only the outcome: stop before writing code and ask. Deciding it is \`${ctx.cliCmd} resolve\` (${ctx.skillName} skill).`,
-      )
-    }
-  }
-
-  if (ruleItems.length > 0) {
-    out.push("Rules that apply to what you just read (each is told once):")
-    for (const item of ruleItems) {
-      out.push(`--- ${item.file ?? ""}`, item.body ?? "")
-    }
-  }
-
-  return out.join("\n")
-}
-
-/**
- * Marks `silentShownKeys` directly in `state.shown` and appends unseen, non-duplicate `items` to `state.pending`.
- * @param {State} state
- * @param {PendingItem[]} items
- * @param {string[]} [silentShownKeys]
- */
-export function enqueue(state, items, silentShownKeys = []) {
-  const shown = new Set(state.shown)
-  for (const key of silentShownKeys) shown.add(key)
-  state.shown = [...shown]
-
-  const queuedKeys = new Set()
-  for (const existing of state.pending) {
-    queuedKeys.add(existing.key)
-    if (existing.realpathKey) queuedKeys.add(existing.realpathKey)
-  }
-
-  for (const item of items) {
-    if (shown.has(item.key) || (item.realpathKey && shown.has(item.realpathKey))) continue
-    if (queuedKeys.has(item.key) || (item.realpathKey && queuedKeys.has(item.realpathKey))) continue
-    state.pending.push(item)
-    queuedKeys.add(item.key)
-    if (item.realpathKey) queuedKeys.add(item.realpathKey)
-  }
-}
-
-/**
- * Drains `state.pending` against `state.shown`, deduplicates surviving items, moves their keys into
- * `state.shown`, clears `state.pending`, and returns the rendered briefing string (or `null` if empty).
- * @param {State} state
- * @param {HarnessContext} ctx
- * @returns {string | null}
- */
-export function flush(state, ctx) {
-  if (state.pending.length === 0) return null
-  const shown = new Set(state.shown)
-  /** @type {PendingItem[]} */
-  const surviving = []
-  for (const item of state.pending) {
-    if (shown.has(item.key) || (item.realpathKey && shown.has(item.realpathKey))) continue
-    shown.add(item.key)
-    if (item.realpathKey) shown.add(item.realpathKey)
-    surviving.push(item)
-  }
-  state.shown = [...shown]
-  state.pending = []
-  return surviving.length > 0 ? renderItems(surviving, ctx) : null
-}
-
-/**
- * SessionStart handler: resets agent state on compaction, locates opted-in repos across `workspaceDirs`,
- * and formats a crisp orientation without noisy undecided counts or version warnings.
+ * SessionStart handler: resets agent state on compaction, locates opted-in repos, and formats orientation.
  * @param {{ scope: SessionScope, workspaceDirs: string[], isCompact?: boolean }} params
  * @param {HarnessContext} ctx
  * @returns {string | null}
@@ -293,7 +58,7 @@ export function onSessionStart({ scope, workspaceDirs, isCompact = false }, ctx)
 }
 
 /**
- * PostToolUse (Read / Shell) handler: extracts read files & known slugs, computes fresh ADR/rule briefings
+ * PostToolUse (Read / Shell) handler: extracts read files & known slugs, computes fresh briefings
  * outside the lock, then enqueues (and immediately flushes for inline adapters) inside one short lock.
  * @param {{ scope: SessionScope, files?: string[], shellCommand?: string, cwd?: string }} params
  * @param {HarnessContext} ctx
@@ -383,7 +148,7 @@ export function onPostRead({ scope, files = [], shellCommand, cwd }, ctx) {
 
 /**
  * PreToolUse (Edit / Write) handler: pauses an edit once with applicable ADR & stale-marker briefings
- * (never scoped rules) if not yet shown to this agent, and records edited repos for Stop.
+ * (never scoped rules) if unseen, records edited repos for Stop, and clears any stale `lastStopBlock`.
  * @param {{ scope: SessionScope, files: string[], cwd?: string }} params
  * @param {HarnessContext} ctx
  * @returns {{ deny: boolean, reason: string }}
@@ -401,8 +166,11 @@ export function onPreEdit({ scope, files, cwd }, ctx) {
   }
   if (byRoot.size === 0) return { deny: false, reason: "" }
 
-  const snapshot = readSession(scope.agentKey, ctx.stateDir)
-  const shownSet = new Set(snapshot.shown)
+  const agentSnapshot = readSession(scope.agentKey, ctx.stateDir)
+  const sessionSnapshot =
+    scope.agentKey === scope.sessionKey ? agentSnapshot : readSession(scope.sessionKey, ctx.stateDir)
+  const shownSet = new Set(agentSnapshot.shown)
+
   /** @type {PendingItem[]} */
   const computedItems = []
   for (const [root, rels] of byRoot) {
@@ -411,12 +179,19 @@ export function onPreEdit({ scope, files, cwd }, ctx) {
   }
 
   const editedRoots = [...byRoot.keys()]
+  const needsSessionUpdate =
+    Boolean(sessionSnapshot.lastStopBlock) || editedRoots.some((r) => !sessionSnapshot.roots.includes(r))
+
+  if (!needsSessionUpdate && computedItems.length === 0) return { deny: false, reason: "" }
+
   /** @param {State} state */
-  const noteRoots = (state) => {
+  const updateSession = (state) => {
     for (const root of editedRoots) {
       if (!state.roots.includes(root)) state.roots.push(root)
     }
+    delete state.lastStopBlock
   }
+
   /** @param {State} state @returns {PendingItem[]} */
   const claimFresh = (state) => {
     if (computedItems.length === 0) return []
@@ -424,8 +199,9 @@ export function onPreEdit({ scope, files, cwd }, ctx) {
     /** @type {PendingItem[]} */
     const claimed = []
     for (const item of computedItems) {
-      if (liveShown.has(item.key)) continue
+      if (liveShown.has(item.key) || (item.realpathKey && liveShown.has(item.realpathKey))) continue
       liveShown.add(item.key)
+      if (item.realpathKey) liveShown.add(item.realpathKey)
       claimed.push(item)
     }
     if (claimed.length > 0) state.shown = [...liveShown]
@@ -438,16 +214,14 @@ export function onPreEdit({ scope, files, cwd }, ctx) {
     surviving = withSession(
       scope.agentKey,
       (state) => {
-        noteRoots(state)
+        updateSession(state)
         return claimFresh(state)
       },
       ctx.stateDir,
     )
   } else {
-    withSession(scope.sessionKey, noteRoots, ctx.stateDir)
-    if (computedItems.length > 0) {
-      surviving = withSession(scope.agentKey, claimFresh, ctx.stateDir)
-    }
+    if (needsSessionUpdate) withSession(scope.sessionKey, updateSession, ctx.stateDir)
+    if (computedItems.length > 0) surviving = withSession(scope.agentKey, claimFresh, ctx.stateDir)
   }
 
   if (surviving.length === 0) return { deny: false, reason: "" }
@@ -476,8 +250,7 @@ function safeChangedComments(root, near) {
 }
 
 /**
- * Stop handler: runs git status, lint, and long-comment checks outside the lock for every dirty repo in
- * `workspaceDirs` or edited during the session, recording newly flagged comments via a short lock.
+ * Stop handler: runs git status, lint, and long-comment checks outside the lock for every dirty repo.
  * @param {{ scope: SessionScope, workspaceDirs: string[], alreadyContinuing?: boolean }} params
  * @param {HarnessContext} ctx
  * @returns {{ block: boolean, reason: string }}
@@ -497,7 +270,7 @@ export function onStop({ scope, workspaceDirs, alreadyContinuing = false }, ctx)
   if (roots.length === 0) return pass
 
   const snapshotFlagged = new Set(snapshot.flagged)
-  /** @type {{ root: string, where: string, lintErrors: import("../lint.mjs").Finding[], commentsConfig: import("../config.mjs").Comments | null, candidateComments: import("../comments.mjs").CommentBlock[] }[]} */
+  /** @type {{ root: string, where: string, lintErrors: import("../records/lint.mjs").Finding[], commentsConfig: import("../core/config.mjs").Comments | null, candidateComments: import("../scan/comments.mjs").CommentBlock[] }[]} */
   const checks = []
 
   for (const root of roots) {
@@ -512,7 +285,7 @@ export function onStop({ scope, workspaceDirs, alreadyContinuing = false }, ctx)
     checks.push({ root, where, lintErrors, commentsConfig, candidateComments })
   }
 
-  /** @type {Map<string, import("../comments.mjs").CommentBlock[]>} */
+  /** @type {Map<string, import("../scan/comments.mjs").CommentBlock[]>} */
   const freshCommentsByRoot = new Map()
   if (checks.some((c) => c.candidateComments.length > 0)) {
     withSession(
@@ -521,7 +294,7 @@ export function onStop({ scope, workspaceDirs, alreadyContinuing = false }, ctx)
         const liveFlagged = new Set(state.flagged)
         for (const c of checks) {
           if (c.candidateComments.length === 0) continue
-          /** @type {import("../comments.mjs").CommentBlock[]} */
+          /** @type {import("../scan/comments.mjs").CommentBlock[]} */
           const fresh = []
           for (const b of c.candidateComments) {
             const key = seen(c.root, blockKey(b))

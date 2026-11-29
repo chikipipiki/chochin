@@ -4,9 +4,9 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync,
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { afterEach, describe, expect, it } from "vitest"
-import { run } from "../src/cli.mjs"
-import { CONFIG_TEMPLATE, NEXT_STEPS, init } from "../src/init.mjs"
-import { lint } from "../src/lint.mjs"
+import { run } from "../src/cli/index.mjs"
+import { CONFIG_TEMPLATE, NEXT_STEPS, init } from "../src/cli/init.mjs"
+import { lint } from "../src/records/lint.mjs"
 
 /** @type {string[]} */
 const dirs = []
@@ -33,10 +33,10 @@ describe("init", () => {
     const out = init(root)
     expect(out.slice(0, 2)).toEqual([
       "  wrote .chochin.yaml",
-      "  wrote docs/adr/tags.yaml",
+      "  wrote docs/chochin/tags.yaml",
     ])
     expect(read(root, ".chochin.yaml")).toBe(CONFIG_TEMPLATE)
-    expect(existsSync(join(root, "docs/adr/tags.yaml"))).toBe(true)
+    expect(existsSync(join(root, "docs/chochin/tags.yaml"))).toBe(true)
     expect(existsSync(join(root, ".claude/settings.json"))).toBe(false)
     expect(existsSync(join(root, "tools/chochin.mjs"))).toBe(false)
     expect(lint(root).errors).toEqual([])
@@ -61,9 +61,9 @@ describe("init", () => {
 
   it("points record errors at the maintaining-decisions skill, not at skip:", () => {
     const root = gitRepo()
-    mkdirSync(join(root, "docs/adr"), { recursive: true })
-    writeFileSync(join(root, "docs/adr/tags.yaml"), "api:\n  covers: endpoints\n  keywords: [endpoint]\n")
-    writeFileSync(join(root, "docs/adr/a.md"), "---\nstatus: accepted\n---\n\n# A\n")
+    mkdirSync(join(root, "docs/chochin/adr"), { recursive: true })
+    writeFileSync(join(root, "docs/chochin/tags.yaml"), "api:\n  covers: endpoints\n  keywords: [endpoint]\n")
+    writeFileSync(join(root, "docs/chochin/adr/a.md"), "---\nstatus: accepted\n---\n\n# A\n")
     const out = init(root)
     expect(out).toContain("Errors in the records themselves are fixed through the maintaining-decisions skill.")
     expect(out.some((l) => l.startsWith("Markers in fixtures"))).toBe(false)
@@ -72,12 +72,12 @@ describe("init", () => {
   it("changes nothing when run again", () => {
     const root = gitRepo()
     init(root)
-    const before = [".chochin.yaml", "docs/adr/tags.yaml"].map((f) => read(root, f))
+    const before = [".chochin.yaml", "docs/chochin/tags.yaml"].map((f) => read(root, f))
     expect(init(root).slice(0, 2)).toEqual([
       "  kept .chochin.yaml (exists)",
-      "  kept docs/adr/tags.yaml (exists)",
+      "  kept docs/chochin/tags.yaml (exists)",
     ])
-    expect([".chochin.yaml", "docs/adr/tags.yaml"].map((f) => read(root, f))).toEqual(before)
+    expect([".chochin.yaml", "docs/chochin/tags.yaml"].map((f) => read(root, f))).toEqual(before)
   })
 
   it("puts tags.yaml where an existing config keeps the records", () => {
@@ -85,7 +85,7 @@ describe("init", () => {
     writeFileSync(join(root, ".chochin.yaml"), "records: decisions\n")
     init(root)
     expect(existsSync(join(root, "decisions/tags.yaml"))).toBe(true)
-    expect(existsSync(join(root, "docs/adr/tags.yaml"))).toBe(false)
+    expect(existsSync(join(root, "docs/chochin/tags.yaml"))).toBe(false)
   })
 
   it("runs only inside a git repo", () => {
@@ -172,8 +172,8 @@ describe("init with folders", () => {
     ])
     expect(out.filter((l) => l === "Next:")).toHaveLength(1)
     expect(existsSync(join(root, "repos/billing/.chochin.yaml"))).toBe(true)
-    expect(existsSync(join(root, "repos/billing/docs/adr/tags.yaml"))).toBe(true)
-    expect(existsSync(join(root, "repos/web/docs/adr/tags.yaml"))).toBe(true)
+    expect(existsSync(join(root, "repos/billing/docs/chochin/tags.yaml"))).toBe(true)
+    expect(existsSync(join(root, "repos/web/docs/chochin/tags.yaml"))).toBe(true)
     expect(existsSync(join(root, ".chochin.yaml"))).toBe(false)
     expect(existsSync(join(root, ".claude/settings.json"))).toBe(false)
     expect(existsSync(join(root, "repos/billing/tools/chochin.mjs"))).toBe(false)
@@ -185,7 +185,7 @@ describe("init with folders", () => {
     const { code } = cli(["init"], join(root, "src"))
     expect(code).toBe(0)
     expect(existsSync(join(root, ".chochin.yaml"))).toBe(true)
-    expect(existsSync(join(root, "docs/adr/tags.yaml"))).toBe(true)
+    expect(existsSync(join(root, "docs/chochin/tags.yaml"))).toBe(true)
   })
 
   it("sets a repo up once when two folders are in it", () => {

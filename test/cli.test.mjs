@@ -5,7 +5,7 @@ import { fileURLToPath } from "node:url"
 import { afterEach, describe, expect, it } from "vitest"
 import { makeRepo, record } from "./fixture.mjs"
 
-const CLI = fileURLToPath(new URL("../src/cli.mjs", import.meta.url))
+const CLI = fileURLToPath(new URL("../src/cli/index.mjs", import.meta.url))
 
 /** @type {ReturnType<typeof makeRepo>[]} */
 const repos = []
@@ -33,7 +33,7 @@ describe("cli", () => {
 
   it("runs as a script and sets the exit code", () => {
     const r = repo().write("src/a.ts", "// ADR ghost: why\n")
-    const cli = fileURLToPath(new URL("../src/cli.mjs", import.meta.url))
+    const cli = fileURLToPath(new URL("../src/cli/index.mjs", import.meta.url))
     let status = 0
     try {
       execFileSync("node", [cli, "lint"], { cwd: r.root, stdio: "pipe" })
@@ -44,10 +44,10 @@ describe("cli", () => {
   })
 
   it("show prints each record in full after its file path", () => {
-    const r = repo().write("docs/adr/a.md", record()).write("docs/adr/b.md", record())
+    const r = repo().write("docs/chochin/adr/a.md", record()).write("docs/chochin/adr/b.md", record())
     const { code, out } = r.cli("show", "a", "b")
     expect(code).toBe(0)
-    expect(out).toBe(`docs/adr/a.md:\n${record().trimEnd()}\n\ndocs/adr/b.md:\n${record().trimEnd()}`)
+    expect(out).toBe(`docs/chochin/adr/a.md:\n${record().trimEnd()}\n\ndocs/chochin/adr/b.md:\n${record().trimEnd()}`)
   })
 
   it("show names a missing slug and points at search", () => {
@@ -89,17 +89,17 @@ describe("cli hook command", () => {
       expect(res.status).toBe(0)
       const out = JSON.parse(res.stdout)
       expect(out.hookSpecificOutput).toMatchObject({ hookEventName: "SessionStart" })
-      expect(out.hookSpecificOutput.additionalContext).toContain("records in docs/adr/")
+      expect(out.hookSpecificOutput.additionalContext).toContain("records in docs/chochin/adr/")
     }
   })
 
   it("executes a valid agy hook via --harness agy", () => {
-    const r = repo().write("docs/adr/a.md", record({ title: "A" }))
+    const r = repo().write("docs/chochin/adr/a.md", record({ title: "A" }))
     const startRes = runHookCli(["session-start", "--harness", "agy"], JSON.stringify({ workspacePaths: [r.root] }))
     expect(startRes.status).toBe(0)
     const startOut = JSON.parse(startRes.stdout)
     expect(startOut.injectSteps).toHaveLength(1)
-    expect(startOut.injectSteps[0].systemMessage.systemMessage).toContain("records in docs/adr/")
+    expect(startOut.injectSteps[0].systemMessage.systemMessage).toContain("records in docs/chochin/adr/")
 
     const editRes = runHookCli(
       ["pre-edit", "--harness", "agy"],

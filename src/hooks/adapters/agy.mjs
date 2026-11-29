@@ -1,10 +1,10 @@
 // @ts-check
-// Thin Antigravity (`agy`) hook adapter: translates camelCase stdin/stdout into calls to `engine.mjs`.
+// Thin Antigravity (`agy`) hook adapter: translates camelCase stdin/stdout into calls to `lifecycle.mjs`.
 import { createHash } from "node:crypto"
 import { readFileSync } from "node:fs"
-import { bundlePath } from "../../init.mjs"
-import { onPostRead, onPreEdit, onPreInvocation, onSessionStart, onStop } from "../engine.mjs"
-import { withSession } from "../session.mjs"
+import { bundlePath } from "../../core/runtime.mjs"
+import { onPostRead, onPreEdit, onPreInvocation, onSessionStart, onStop } from "../lifecycle.mjs"
+import { readSession, withSession } from "../state.mjs"
 
 const EDIT_TOOLS = new Set(["edit_file", "write_file", "write_to_file", "replace_file_content", "multi_replace_file_content"])
 const READ_TOOLS = new Set(["read_file", "view_file"])
@@ -26,16 +26,13 @@ const SHELL_TOOLS = new Set(["run_command"])
  * }} AgyHookInput
  */
 
-/**
- * OS-safe quoting for embedding a bundle path in a `node <path>` CLI invocation string.
- * @param {string} path @param {string} [platform]
- */
+/** OS-safe quoting for embedding a bundle path in a `node <path>` CLI string. @param {string} path @param {string} [platform] */
 export function quotePath(path, platform = process.platform) {
   if (platform === "win32") return `"${path.replaceAll('"', '\\"')}"`
   return `'${path.replaceAll("'", "'\\''")}'`
 }
 
-/** @param {{ stateDir?: string, bundle?: string, platform?: string }} [opts] @returns {import("../engine.mjs").HarnessContext} */
+/** @param {{ stateDir?: string, bundle?: string, platform?: string }} [opts] @returns {import("../briefing.mjs").HarnessContext} */
 export function agyContext(opts = {}) {
   const bundle = opts.bundle ?? bundlePath()
   return {
@@ -48,7 +45,7 @@ export function agyContext(opts = {}) {
   }
 }
 
-/** @param {AgyHookInput} input @returns {import("../engine.mjs").SessionScope} */
+/** @param {AgyHookInput} input @returns {import("../briefing.mjs").SessionScope} */
 export function agyScope(input) {
   const id = input.conversationId ?? null
   return { agentKey: id, sessionKey: id }
@@ -75,7 +72,7 @@ function parseToolArgs(toolCall) {
   return typeof raw === "object" ? raw : {}
 }
 
-/** Valid event-appropriate no-op JSON for `agy` (also used on fail-open catch). @param {string} event */
+/** Valid event-appropriate no-op JSON for `agy` (also emitted on fail-open catch). @param {string} event */
 export function agyNoopOutput(event) {
   if (event === "pre-edit" || event === "stop") return JSON.stringify({ decision: "allow" })
   return "{}"
@@ -140,7 +137,18 @@ export function handleAgyEvent(event, input, opts = {}) {
         return JSON.stringify({ decision: "allow" })
       }
       const { block, reason } = onStop({ scope, workspaceDirs: dirs, alreadyContinuing: false }, ctx)
-      if (!block) return JSON.stringify({ decision: "allow" })
+      if (!block) {
+        if (scope.sessionKey && readSession(scope.sessionKey, ctx.stateDir).lastStopBlock) {
+          withSession(
+            scope.sessionKey,
+            (state) => {
+              delete state.lastStopBlock
+            },
+            ctx.stateDir,
+          )
+        }
+        return JSON.stringify({ decision: "allow" })
+      }
       if (scope.sessionKey) {
         const stopSig = createHash("sha256")
           .update(`${input.lastUserInput ?? ""}\0${reason}`)
@@ -164,10 +172,7 @@ export function handleAgyEvent(event, input, opts = {}) {
   }
 }
 
-/**
- * CLI entrypoint for `chochin hook <event> --harness agy`. Fails open with valid no-op JSON and exits 0.
- * @param {string} event
- */
+/** CLI entrypoint for `chochin hook <event> --harness agy`. Fails open with valid no-op JSON. @param {string} event */
 export function main(event) {
   try {
     /** @type {AgyHookInput} */

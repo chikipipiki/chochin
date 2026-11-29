@@ -3,11 +3,11 @@ import { mkdtempSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { afterEach, describe, expect, it } from "vitest"
-import { run } from "../src/cli.mjs"
-import { locate } from "../src/config.mjs"
+import { run } from "../src/cli/index.mjs"
+import { locate } from "../src/core/config.mjs"
 import { claudeContext, claudeScope, handleClaudeEvent } from "../src/hooks/adapters/claude.mjs"
-import { onStop } from "../src/hooks/engine.mjs"
-import { lint } from "../src/lint.mjs"
+import { onStop } from "../src/hooks/lifecycle.mjs"
+import { lint } from "../src/records/lint.mjs"
 import { TAGS, makeRepo, record } from "./fixture.mjs"
 
 /** @param {import("../src/hooks/adapters/claude.mjs").ClaudeHookInput} input @param {{ stateDir?: string }} [opts] */
@@ -44,7 +44,7 @@ const lintErrors = (r) => lint(r.root).errors.map((e) => `${e.where}: ${e.messag
 
 describe(".chochin.yaml", () => {
   it("is the opt-in: without one the hooks stay silent", () => {
-    const r = repo().write("docs/adr/a.md", record({ scope: ["src/**"] }))
+    const r = repo().write("docs/chochin/adr/a.md", record({ scope: ["src/**"] }))
     r.remove(".chochin.yaml")
     r.write("src/a.ts", LONG)
     const stateDir = tempDir()
@@ -63,7 +63,7 @@ describe(".chochin.yaml", () => {
   })
 
   it("-C runs a command against another repo", () => {
-    const r = repo().write("docs/adr/a.md", record({ title: "Over there" }))
+    const r = repo().write("docs/chochin/adr/a.md", record({ title: "Over there" }))
     /** @type {string[]} */
     const out = []
     const code = run(["-C", r.root, "list"], { cwd: tempDir(), out: (l) => out.push(l), err: () => {} })
@@ -86,15 +86,31 @@ describe(".chochin.yaml", () => {
     expect(lintErrors(r)).toEqual([])
   })
 
+  it("supports separate `records` and `tags` paths (including .yml)", () => {
+    const r = repo()
+      .write(".chochin.yaml", "records: decisions/adrs\ntags: decisions/vocab.yml\n")
+      .write("decisions/vocab.yml", TAGS)
+      .write("decisions/adrs/a.md", record({ title: "Separate tags" }))
+    expect(r.cli("list").out).toContain("Separate tags")
+    expect(lintErrors(r)).toEqual([])
+  })
+
+  it("invalidates cached config automatically when .chochin.yaml changes", () => {
+    const r = repo().write("src/a.ts", "// CUSTOM ghost: why\n")
+    expect(lintErrors(r)).toEqual([])
+    r.write(".chochin.yaml", "marker: CUSTOM\n")
+    expect(lintErrors(r)).toEqual(["src/a.ts:1: marker names no record: ghost"])
+  })
+
   it("lint reports every broken setting, and nothing else until they're fixed", () => {
     const r = repo()
       .write(".chochin.yaml", "records: ../x\ncomments:\n  rule: missing.md\nskip: gen\ncolour: blue\n")
-      .write("docs/adr/a.md", "not a record")
+      .write("docs/chochin/adr/a.md", "not a record")
     expect(lintErrors(r)).toEqual([
       ".chochin.yaml: records must be a path inside the repo",
       ".chochin.yaml: comments.rule missing.md doesn't exist",
       ".chochin.yaml: skip must be a list of paths inside the repo",
-      ".chochin.yaml: unknown setting colour; expected one of: records, marker, comments, skip",
+      ".chochin.yaml: unknown setting colour; expected one of: records, tags, marker, comments, skip",
     ])
   })
 
@@ -104,23 +120,22 @@ describe(".chochin.yaml", () => {
     expect(err).toBe(".chochin.yaml: skip must be a list of paths inside the repo")
   })
 
-  it("`skip` hides a folder, not every path that starts with its name", () => {
+  it("`skip` normalizes leading ./ and hides a folder, not every path that starts with its name", () => {
     const r = repo()
-      .write(".chochin.yaml", "comments:\nskip: [gen]\n")
+      .write(".chochin.yaml", "comments:\nskip: [./gen]\n")
       .write("gen/a.ts", `// ADR ghost: why\n${LONG}`)
       .write("generated/b.ts", "// ADR ghost: why\n")
     expect(lintErrors(r)).toEqual(["generated/b.ts:1: marker names no record: ghost"])
     expect(r.cli("comments").out).not.toContain("gen/a.ts")
   })
 
-  it("chochin's own files are always skipped: the config's examples and the vendored copy's code", () => {
+  it("chochin's own files (.chochin.yaml and sibling tags.yaml) are skipped by marker scanning", () => {
     const r = repo()
       .write(".chochin.yaml", "# one\n# two\n# three\ncomments:\n")
-      .write("tools/chochin.mjs", `// ADR ghost: why\n${LONG}`)
+      .write("docs/chochin/tags.yaml", `${TAGS}# ADR ghost: example\n`)
     expect(lintErrors(r)).toEqual([])
     const out = r.cli("comments").out
     expect(out).not.toContain(".chochin.yaml")
-    expect(out).not.toContain("tools/chochin.mjs")
   })
 
   it("`marker` sets the word pointers use", () => {
@@ -205,7 +220,7 @@ describe("comments:", () => {
 
 describe("commands that take paths", () => {
   it("run against the repo the paths are in, from anywhere", () => {
-    const r = repo().write("docs/adr/a.md", record({ title: "Over there" })).write("src/a.ts", LONG)
+    const r = repo().write("docs/chochin/adr/a.md", record({ title: "Over there" })).write("src/a.ts", LONG)
     /** @type {string[]} */
     const out = []
     const io = { cwd: tempDir(), out: (/** @type {string} */ l) => out.push(l), err: () => {} }
@@ -229,10 +244,12 @@ describe("commands that take paths", () => {
     expect(err).toBe(`${outside} isn't inside an ADR repo (no .chochin.yaml at its git root)`)
   })
 
-  it("locate() safely returns null for non-existent paths outside any git repo", () => {
+  it("locate() safely returns null for non-existent paths outside any git repo and accepts filenames starting with ..", () => {
     const outside = tempDir()
     expect(locate(outside, "does/not/exist/file.ts")).toBeNull()
     expect(locate(outside, join(outside, "deeply/missing/dir/file.ts"))).toBeNull()
     expect(locate(outside, "/nonexistent-chochin-root-xyz/sub/file.ts")).toBeNull()
+    const r = repo().write("..env", "SECRET=1\n")
+    expect(locate(r.root, "..env")).toEqual({ root: r.root, rel: "..env" })
   })
 })

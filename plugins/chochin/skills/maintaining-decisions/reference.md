@@ -1,6 +1,6 @@
 # Records: statuses, rules and format
 
-Each `<slug>.md` in the records folder (`records:` in `.chochin.yaml`, `docs/adr` by default) records one
+Each `<slug>.md` in the records folder (`records:` in `.chochin.yaml`, `docs/chochin/adr` by default; tag vocabulary in `tags:`, `docs/chochin/tags.yaml` by default) records one
 settled decision, or one open question, with why it was made and where it lives in the code. There is no
 index: `chochin list` is the index.
 
@@ -58,6 +58,6 @@ change the word).
 ## Tags
 
 A tag names a **concern that cuts across directories**: `auth`, `persistence`, `billing`. A directory is
-`scope`'s job, a technology is `search`'s job, and a ticket is never a tag. Each tag in the records folder's
-`tags.yaml` has `covers` (what it's about) and `keywords` (the words someone would search with); a search
+`scope`'s job, a technology is `search`'s job, and a ticket is never a tag. Each tag in `tags.yaml`
+(`docs/chochin/tags.yaml` by default) has `covers` (what it's about) and `keywords` (the words someone would search with); a search
 word that is a keyword finds every record with that tag. The keywords grow from searches that missed.

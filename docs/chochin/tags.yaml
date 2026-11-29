@@ -1,0 +1,45 @@
+# The tag vocabulary. Each tag says what it covers and the words that find it; chochin search
+# matches those words, so name them the way people ask. Add tags with: chochin tags add <name> --covers "..." --keywords a,b
+distribution:
+  covers: plugin packaging, single-file bundle, provider manifests, and CLI distribution
+  keywords:
+    - bundle
+    - cli
+    - cross-harness
+    - manifest
+    - npm
+    - plugin
+hooks:
+  covers: agent lifecycle hooks, briefing delivery, session state, scoped rules, and fail-open behavior
+  keywords:
+    - adapter
+    - agy
+    - briefing
+    - claude
+    - deferred
+    - fail-open
+    - pre-invocation
+    - rules
+    - session
+    - shell
+    - stop
+quality:
+  covers: handover lint checks, marker scanning, and near-change long-comment classification
+  keywords:
+    - comment
+    - git-grep
+    - handover
+    - lint
+    - marker
+    - why-tag
+records:
+  covers: ADR format, permanent slug naming, tag vocabulary, and search ranking
+  keywords:
+    - adr
+    - frontmatter
+    - keyword
+    - search
+    - slug
+    - stemming
+    - tag
+    - vocabulary

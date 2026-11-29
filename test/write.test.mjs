@@ -22,7 +22,7 @@ describe("new", () => {
     const r = repo()
     const { code, out } = r.cli("new", "response-caching", "--status", status)
     expect(code).toBe(0)
-    expect(out).toBe("docs/adr/response-caching.md")
+    expect(out).toBe("docs/chochin/adr/response-caching.md")
     const text = r.read(out)
     expect(text).toContain(`status: ${status}\ndate: 2026-10-02\ntags: []`)
     expect(text).toContain("# Response caching")
@@ -36,7 +36,7 @@ describe("new", () => {
   })
 
   it("refuses an existing slug, a malformed slug and --tags", () => {
-    const r = repo().write("docs/adr/taken.md", record())
+    const r = repo().write("docs/chochin/adr/taken.md", record())
     expect(r.cli("new", "taken").code).toBe(1)
     expect(r.cli("new", "Not_A_Slug").code).toBe(1)
     const tagged = r.cli("new", "fresh", "--tags", "api")
@@ -47,22 +47,22 @@ describe("new", () => {
 
   it("names the records its slug's words already find", () => {
     const r = repo()
-      .write("docs/adr/cache-rule.md", record({ title: "Query responses are cached" }))
-      .write("docs/adr/other.md", record({ title: "Something else" }))
+      .write("docs/chochin/adr/cache-rule.md", record({ title: "Query responses are cached" }))
+      .write("docs/chochin/adr/other.md", record({ title: "Something else" }))
     const { code, out } = r.cli("new", "response-caching-of-queries")
     expect(code).toBe(0)
     expect(out.split("\n")).toEqual([
-      "docs/adr/response-caching-of-queries.md",
+      "docs/chochin/adr/response-caching-of-queries.md",
       "Records that may already cover this; use or supersede one rather than add a second:",
       "  cache-rule  [accepted]  Query responses are cached — Do the thing.",
     ])
   })
 
   it("--supersedes links the new record to the old one", () => {
-    const r = repo().write("docs/adr/old.md", record())
+    const r = repo().write("docs/chochin/adr/old.md", record())
     expect(r.cli("new", "fresh", "--supersedes", "old").code).toBe(0)
-    expect(r.read("docs/adr/old.md")).toContain("status: superseded")
-    expect(r.read("docs/adr/fresh.md")).toContain("supersedes: [old]")
+    expect(r.read("docs/chochin/adr/old.md")).toContain("status: superseded")
+    expect(r.read("docs/chochin/adr/fresh.md")).toContain("supersedes: [old]")
   })
 })
 
@@ -102,21 +102,21 @@ R.
 
   it("writes both sides and keeps field order and comments", () => {
     const r = repo()
-      .write("docs/adr/old.md", OLD)
-      .write("docs/adr/new.md", record({ supersedes: [] }))
+      .write("docs/chochin/adr/old.md", OLD)
+      .write("docs/chochin/adr/new.md", record({ supersedes: [] }))
     expect(r.cli("supersede", "old", "new").code).toBe(0)
-    expect(r.read("docs/adr/old.md")).toBe(
+    expect(r.read("docs/chochin/adr/old.md")).toBe(
       OLD.replace("status: accepted # in effect", "status: superseded # in effect").replace(
         "superseded-by: null # set by chochin supersede",
         "superseded-by: new # set by chochin supersede",
       ),
     )
-    expect(r.read("docs/adr/new.md")).toContain("supersedes: [old]")
+    expect(r.read("docs/chochin/adr/new.md")).toContain("supersedes: [old]")
     expect(r.cli("lint")).toMatchObject({ code: 0 })
   })
 
   it("adds supersedes when the new record has no such field", () => {
-    const r = repo().write("docs/adr/old.md", record()).write("docs/adr/new.md", record())
+    const r = repo().write("docs/chochin/adr/old.md", record()).write("docs/chochin/adr/new.md", record())
     expect(r.cli("supersede", "old", "new").code).toBe(0)
     expect(r.cli("lint")).toMatchObject({ code: 0 })
   })
@@ -125,12 +125,12 @@ R.
     ["undecided", record({ status: "undecided" })],
     ["already superseded", record({ status: "superseded", supersededBy: "other" })],
   ])("exits 1 on an %s record", (_, text) => {
-    const r = repo().write("docs/adr/old.md", text).write("docs/adr/new.md", record())
+    const r = repo().write("docs/chochin/adr/old.md", text).write("docs/chochin/adr/new.md", record())
     expect(r.cli("supersede", "old", "new").code).toBe(1)
   })
 
   it("exits 1 when either record is missing", () => {
-    const r = repo().write("docs/adr/old.md", record())
+    const r = repo().write("docs/chochin/adr/old.md", record())
     expect(r.cli("supersede", "old", "missing").code).toBe(1)
     expect(r.cli("supersede", "missing", "old").code).toBe(1)
   })

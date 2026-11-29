@@ -1,24 +1,15 @@
 // @ts-check
-import { readFileSync } from "node:fs"
 import { join } from "node:path"
 import picomatch from "picomatch"
-import { filesAt, listFiles, mergeBase, showAt } from "./repo.mjs"
-import {
-  FRONTMATTER_KEYS,
-  SLUG_RE,
-  STATUSES,
-  loadRecords,
-  parseRecord,
-  recordDir,
-  section,
-  sectionContent,
-  status,
-} from "./load.mjs"
-import { CONFIG_FILE, readConfig } from "./config.mjs"
-import { scanMarkers } from "./markers.mjs"
-import { loadVocabulary, recordTags, tagUsage, unknownTagMessage } from "./tags.mjs"
+import { CONFIG_FILE, readConfig, recordDir } from "../core/config.mjs"
+import { readTextFile } from "../core/fs.mjs"
+import { filesAt, listFiles, mergeBase, showAt } from "../core/git.mjs"
+import { scanAllMarkers } from "../scan/markers.mjs"
+import { SLUG_RE } from "../vocab/stem.mjs"
+import { loadVocabulary, recordTags, tagUsage, unknownTagMessage } from "../vocab/vocabulary.mjs"
+import { FRONTMATTER_KEYS, STATUSES, loadRecords, parseRecord, section, sectionContent, status } from "./model.mjs"
 
-/** @typedef {import("./load.mjs").AdrRecord} AdrRecord */
+/** @typedef {import("./model.mjs").AdrRecord} AdrRecord */
 /** @typedef {{ where: string, message: string }} Finding */
 
 const EXEMPLAR_KEYS = ["path", "symbol"]
@@ -32,7 +23,6 @@ const UNDECIDED_SECTIONS = ["Context", "Options", "Current state"]
 function requiredSectionSets(r) {
   const s = status(r)
   if (s === "undecided") return [UNDECIDED_SECTIONS]
-  // A question that was dropped before it was decided is deprecated with its undecided sections.
   if (s === "deprecated") return [ACCEPTED_SECTIONS, UNDECIDED_SECTIONS]
   return [ACCEPTED_SECTIONS]
 }
@@ -166,18 +156,15 @@ export function exemplarErrors(root, files, exemplars) {
       errors.push(`exemplars[${i}].symbol must be a non-empty string`)
       return
     }
-    if (!hasWholeWord(readFileSync(join(root, ex.path), "utf8"), ex.symbol)) {
+    const text = readTextFile(join(root, ex.path))
+    if (text === null || !hasWholeWord(text, ex.symbol)) {
       errors.push(`exemplar symbol ${ex.symbol} not found in ${ex.path}`)
     }
   })
   return errors
 }
 
-/**
- * Pointers are checked only on records in force. A superseded or deprecated record's code has moved
- * on or is gone, and nobody keeps its pointers current.
- * @param {string} root @param {AdrRecord} r @param {string[]} files @param {(m: string) => void} error
- */
+/** @param {string} root @param {AdrRecord} r @param {string[]} files @param {(m: string) => void} error */
 function lintPointers(root, r, files, error) {
   if (status(r) === "superseded" || status(r) === "deprecated") return
   const scope = isStringList(r.fm.scope) ? r.fm.scope : []
@@ -187,8 +174,7 @@ function lintPointers(root, r, files, error) {
 }
 
 /**
- * Slugs are permanent: every record at the base must still exist. An accepted record's Decision is
- * superseded, not rewritten, so a changed Decision is a warning for the reviewer.
+ * Checks slug permanence and warns when an accepted record's `## Decision` changed since `ref`.
  * @param {string} root @param {string} ref @param {Map<string, AdrRecord>} bySlug
  * @param {(where: string, m: string) => void} error @param {(where: string, m: string) => void} warn
  */
@@ -214,6 +200,8 @@ function lintAgainstBase(root, ref, bySlug, error, warn) {
 }
 
 /**
+ * Validates `.chochin.yaml`, tag vocabulary, all records, code markers (via fast `scanAllMarkers`),
+ * unused tags, and optional base-commit invariants.
  * @param {string} root @param {{ base?: string }} [opts]
  * @returns {{ errors: Finding[], warnings: Finding[], records: number }}
  */
@@ -225,9 +213,9 @@ export function lint(root, opts = {}) {
   const error = (/** @type {string} */ where, /** @type {string} */ message) => errors.push({ where, message })
   const warn = (/** @type {string} */ where, /** @type {string} */ message) => warnings.push({ where, message })
 
-  const config = readConfig(root)
-  if (config.errors.length > 0) {
-    for (const message of config.errors) error(CONFIG_FILE, message)
+  const cfg = readConfig(root)
+  if (cfg.errors.length > 0) {
+    for (const message of cfg.errors) error(CONFIG_FILE, message)
     return { errors, warnings, records: 0 }
   }
 
@@ -252,7 +240,7 @@ export function lint(root, opts = {}) {
     lintSections(r, e)
   }
 
-  for (const m of scanMarkers(root, files)) {
+  for (const m of scanAllMarkers(root)) {
     const where = `${m.file}:${m.line}`
     const record = bySlug.get(m.slug)
     if (!record) error(where, `marker names no record: ${m.slug}`)

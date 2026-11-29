@@ -27,9 +27,10 @@ All optional, in `.chochin.yaml`:
 
 | Setting | Default | |
 |---|---|---|
-| `records` | `docs/adr` | Where the records and `tags.yaml` live. |
+| `records` | `docs/chochin/adr` | Where the ADR `.md` records live. |
+| `tags` | `docs/chochin/tags.yaml` | Where the tag vocabulary lives (defaults to `<records>/tags.yaml` when only `records` is set). |
 | `marker` | `ADR` | The word in code pointers: `// ADR <slug>: why`. |
-| `skip` | none | Folders or files whose markers and comments are ignored, such as generated code. `.chochin.yaml` (and legacy `tools/chochin.mjs`) are always ignored. |
+| `skip` | none | Folders or files whose markers and comments are ignored, such as generated code. `.chochin.yaml` and the tags file are always ignored. |
 | `comments` | off | The long-comment check; the block being present turns it on. |
 | `comments.rule` | none | The prose on how to classify a flagged comment; named in the message. |
 | `comments.max-lines` | `2` | A comment block longer than this is flagged. |

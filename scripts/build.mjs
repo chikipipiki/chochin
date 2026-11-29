@@ -20,7 +20,7 @@ for (const rel of manifests) {
 const outfile = "plugins/chochin/lib/chochin.mjs"
 
 await build({
-  entryPoints: ["src/cli.mjs"],
+  entryPoints: ["src/cli/index.mjs"],
   outfile,
   bundle: true,
   platform: "node",

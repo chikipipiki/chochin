@@ -1,11 +1,12 @@
 // @ts-check
 // Generalized two-pass `.claude/rules` + `.agents/rules` path-scoped matcher with mirror deduplication.
 import { createHash } from "node:crypto"
-import { readdirSync, readFileSync, realpathSync } from "node:fs"
-import { join, sep } from "node:path"
+import { readdirSync, realpathSync } from "node:fs"
+import { join } from "node:path"
 import picomatch from "picomatch"
-import { parseDocument } from "yaml"
-import { seen } from "./session.mjs"
+import { parseFrontmatter, readTextFile } from "../core/fs.mjs"
+import { toPosix } from "../core/paths.mjs"
+import { seen } from "./state.mjs"
 
 export const CLAUDE_RULES_DIR = ".claude/rules"
 export const AGENTS_RULES_DIR = ".agents/rules"
@@ -45,10 +46,7 @@ export function splitGlobs(raw) {
   return parts.map((s) => s.trim()).filter(Boolean)
 }
 
-/**
- * Extracts normalized glob strings from frontmatter based on the rule directory format.
- * @param {string} dir @param {Record<string, unknown>} fm @returns {string[]}
- */
+/** @param {string} dir @param {Record<string, unknown>} fm @returns {string[]} */
 function extractGlobs(dir, fm) {
   if (dir === CLAUDE_RULES_DIR) {
     const raw = fm.paths
@@ -63,9 +61,7 @@ function extractGlobs(dir, fm) {
     const raw = fm.globs
     if (typeof raw === "string") return splitGlobs(raw)
     if (Array.isArray(raw)) {
-      return raw
-        .filter((p) => typeof p === "string")
-        .flatMap((p) => splitGlobs(p))
+      return raw.filter((p) => typeof p === "string").flatMap((p) => splitGlobs(p))
     }
     return []
   }
@@ -89,7 +85,7 @@ export function loadScopedRules(root) {
     try {
       files = readdirSync(baseDir, { recursive: true, encoding: "utf8" })
         .filter((f) => f.endsWith(".md"))
-        .map((f) => f.split(sep).join("/"))
+        .map((f) => toPosix(f))
         .sort()
     } catch {
       continue
@@ -98,16 +94,13 @@ export function loadScopedRules(root) {
     for (const file of files) {
       try {
         const abs = join(baseDir, file)
-        const text = readFileSync(abs, "utf8").replace(/\r\n/g, "\n")
-        const fmMatch = /^---\n([\s\S]*?\n)?---[ \t]*(?:\n|$)/.exec(text)
-        if (!fmMatch) continue
-        const doc = parseDocument(fmMatch[1] ?? "")
-        if (doc.errors.length > 0) continue
-        const data = doc.toJS()
-        if (!data || typeof data !== "object" || Array.isArray(data)) continue
-        const globs = extractGlobs(dir, /** @type {Record<string, unknown>} */ (data))
+        const text = readTextFile(abs)
+        if (text === null) continue
+        const { frontmatterRaw, body: rawBody, doc, data } = parseFrontmatter(text)
+        if (frontmatterRaw === null || !doc || doc.errors.length > 0) continue
+        const globs = extractGlobs(dir, data)
         if (globs.length === 0) continue
-        const body = text.slice(fmMatch[0].length).trim()
+        const body = rawBody.trim()
         if (!body) continue
         const isMatch = picomatch(globs, { dot: true })
         const bodyHash = createHash("sha256").update(body).digest("hex").slice(0, 16)
@@ -121,16 +114,14 @@ export function loadScopedRules(root) {
           bodyHash,
           isMatch,
         })
-      } catch {
-        // Isolate malformed YAML, invalid glob patterns, or unreadable files.
-      }
+      } catch {}
     }
   }
 
   return rules
 }
 
-/** Mirror-dedupe state key for a scoped rule (based on stripped, LF-normalized, trimmed body). @param {ScopedRule} rule */
+/** Mirror-dedupe state key for a scoped rule. @param {ScopedRule} rule */
 export function ruleKey(rule) {
   return seen(rule.root, `rule:${rule.bodyHash}`)
 }
@@ -143,20 +134,19 @@ export function ruleRealpathKey(rule) {
 /** @param {ScopedRule} rule @param {string} root @param {string} rel */
 function matchesRel(rule, root, rel) {
   if (rule.isMatch(rel)) return true
-  const posixAbs = join(root, rel).split("\\").join("/")
+  if (rule.isMatch(`/${rel}`)) return true
+  const posixAbs = toPosix(join(root, rel))
   return rule.isMatch(posixAbs)
 }
 
 /**
  * Two-pass scoped rule matcher:
- * - Pass 1 (`nativeRuleDirs`): collects body-hash and realpath keys for matching rules the harness loads
- *   natively, so they are marked directly in `state.shown` and never emitted.
- * - Pass 2 (all other dirs): returns matching rules not already in `shown` (or Pass 1) as `PendingItem`s.
- *
+ * - Pass 1 (`nativeRuleDirs`): collects body-hash & realpath keys for rules loaded natively by the harness.
+ * - Pass 2 (all other dirs): returns unseen matching rules as `PendingItem`s.
  * @param {string} root
  * @param {string[]} rels
  * @param {{ shown?: Set<string>, nativeRuleDirs?: string[] }} [opts]
- * @returns {{ items: import("./session.mjs").PendingItem[], silentShownKeys: string[] }}
+ * @returns {{ items: import("./state.mjs").PendingItem[], silentShownKeys: string[] }}
  */
 export function matchScopedRules(root, rels, opts = {}) {
   if (rels.length === 0) return { items: [], silentShownKeys: [] }
@@ -180,7 +170,7 @@ export function matchScopedRules(root, rels, opts = {}) {
     }
   }
 
-  /** @type {import("./session.mjs").PendingItem[]} */
+  /** @type {import("./state.mjs").PendingItem[]} */
   const items = []
   for (const rule of matching) {
     if (nativeDirs.has(rule.dir)) continue

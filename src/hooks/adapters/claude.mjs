@@ -1,7 +1,8 @@
 // @ts-check
-// Thin Claude Code hook adapter: translates snake_case stdin/stdout into calls to `engine.mjs`.
+// Thin Claude Code hook adapter: translates snake_case stdin/stdout into calls to `lifecycle.mjs`.
 import { appendFileSync, existsSync, readFileSync } from "node:fs"
-import { onPostRead, onPreEdit, onPreInvocation, onSessionStart, onStop } from "../engine.mjs"
+import { toPosix } from "../../core/paths.mjs"
+import { onPostRead, onPreEdit, onSessionStart, onStop } from "../lifecycle.mjs"
 import { CLAUDE_RULES_DIR } from "../rules.mjs"
 
 /**
@@ -16,7 +17,7 @@ import { CLAUDE_RULES_DIR } from "../rules.mjs"
  * }} ClaudeHookInput
  */
 
-/** @param {{ stateDir?: string }} [opts] @returns {import("../engine.mjs").HarnessContext} */
+/** @param {{ stateDir?: string }} [opts] @returns {import("../briefing.mjs").HarnessContext} */
 export function claudeContext(opts = {}) {
   return {
     harness: "claude",
@@ -28,16 +29,15 @@ export function claudeContext(opts = {}) {
   }
 }
 
-/** @param {ClaudeHookInput} input @returns {import("../engine.mjs").SessionScope} */
+/** @param {ClaudeHookInput} input @returns {import("../briefing.mjs").SessionScope} */
 export function claudeScope(input) {
   const sessionKey = input.session_id ?? null
-  const agentKey = input.session_id ? [input.session_id, input.agent_id].filter(Boolean).join("-") : null
+  const agentKey = input.session_id ? (input.agent_id ? `${input.session_id}\0${input.agent_id}` : input.session_id) : null
   return { agentKey, sessionKey }
 }
 
 /**
- * Defines `chochin` in Claude Code's session shell by appending a shell function pointing directly at the
- * plugin's Node bundle (`<CLAUDE_PLUGIN_ROOT>/lib/chochin.mjs`) to `CLAUDE_ENV_FILE`.
+ * Defines `chochin` in Claude Code's session shell by appending a shell function pointing at the bundle.
  * @param {NodeJS.ProcessEnv} env
  * @param {string} [bundle]
  */
@@ -45,15 +45,15 @@ export function defineCommand(env, bundle) {
   const file = env.CLAUDE_ENV_FILE
   const root = env.CLAUDE_PLUGIN_ROOT
   if (!file || (!root && !bundle)) return
-  const target = bundle ?? `${/** @type {string} */ (root).split("\\").join("/")}/lib/chochin.mjs`
-  const posixBundle = target.split("\\").join("/")
+  const target = bundle ?? `${toPosix(/** @type {string} */ (root))}/lib/chochin.mjs`
+  const posixBundle = toPosix(target)
   const line = `chochin() { node '${posixBundle.replaceAll("'", "'\\''")}' "$@"; }\n`
   const current = existsSync(file) ? readFileSync(file, "utf8") : ""
   if (!current.includes(line)) appendFileSync(file, line)
 }
 
 /**
- * Dispatches one parsed Claude Code hook payload and returns the exact stdout string to emit ("" on no-op).
+ * Dispatches one parsed Claude Code hook payload and returns the stdout string to emit ("" on no-op).
  * @param {string} event
  * @param {ClaudeHookInput} input
  * @param {{ stateDir?: string }} [opts]
@@ -101,10 +101,6 @@ export function handleClaudeEvent(event, input, opts = {}) {
       )
       return context ? JSON.stringify({ hookSpecificOutput: { hookEventName: "PostToolUse", additionalContext: context } }) : ""
     }
-    case "pre-invocation": {
-      onPreInvocation({ scope }, ctx)
-      return ""
-    }
     case "stop": {
       const { block, reason } = onStop(
         {
@@ -121,10 +117,7 @@ export function handleClaudeEvent(event, input, opts = {}) {
   }
 }
 
-/**
- * CLI entrypoint for `chochin hook <event> --harness claude`. Fails open (prints nothing, exits 0).
- * @param {string} event
- */
+/** CLI entrypoint for `chochin hook <event> --harness claude`. Fails open (prints nothing, exits 0). @param {string} event */
 export function main(event) {
   if (event === "session-start") {
     try {

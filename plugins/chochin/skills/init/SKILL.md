@@ -1,6 +1,6 @@
 ---
 name: init
-description: Set up chochin in this repo, or in the repos a context folder holds (.chochin.yaml and docs/adr/tags.yaml), then go through what chochin lint finds
+description: Set up chochin in this repo, or in the repos a context folder holds (.chochin.yaml and docs/chochin/tags.yaml), then go through what chochin lint finds
 ---
 
 # Set up chochin

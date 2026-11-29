@@ -1,21 +1,20 @@
 // @ts-check
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs"
-import { basename, dirname, join, relative, sep } from "node:path"
-import { fileURLToPath } from "node:url"
-import { CONFIG_FILE, config } from "./config.mjs"
-import { lint } from "./lint.mjs"
-import { tagsFile } from "./load.mjs"
-import { repoRoot, reposUnder } from "./repo.mjs"
+import { existsSync, mkdirSync, writeFileSync } from "node:fs"
+import { dirname, join, relative } from "node:path"
+import { CONFIG_FILE, DEFAULT_RECORDS, DEFAULT_TAGS, config, tagsFile } from "../core/config.mjs"
+import { repoRoot, reposUnder } from "../core/git.mjs"
+import { toPosix } from "../core/paths.mjs"
+import { lint } from "../records/lint.mjs"
 
-// This repo serves chochin as its own plugin marketplace.
 export const MARKETPLACE = { name: "chochin", repo: "chikipipiki/chochin" }
-export const INSTALL_HELP = `Install guide: https://github.com/chikipipiki/chochin#getting-started`
+export const INSTALL_HELP = "Install guide: https://github.com/chikipipiki/chochin#getting-started"
 
 export const CONFIG_TEMPLATE = `# chochin: architecture decision records kept in this repo.
 # Every setting is optional. Each is commented out, showing its default, or an example where it has none.
 
-# Where the records and tags.yaml live.
-# records: docs/adr
+# Where the records and tag vocabulary live.
+# records: ${DEFAULT_RECORDS}
+# tags: ${DEFAULT_TAGS}
 
 # The word in the pointers code leaves to a record: \`// ADR <slug>: why\`.
 # marker: ADR
@@ -42,17 +41,6 @@ const TAGS_TEMPLATE = `# The tag vocabulary. Each tag says what it covers and th
 #     - route
 `
 
-/** The bundle this code runs from; from source, the built one next to it. */
-export function bundlePath() {
-  const self = fileURLToPath(import.meta.url)
-  return basename(self) === "chochin.mjs" ? self : fileURLToPath(new URL("../plugins/chochin/lib/chochin.mjs", import.meta.url))
-}
-
-/** The version in a bundle's `// chochin <version>` header, or null. @param {string} path */
-export function bundleVersion(path) {
-  return /^\/\/ chochin (\S+)$/m.exec(readFileSync(path, "utf8").slice(0, 300))?.[1] ?? null
-}
-
 /** @param {string} root @param {string} file @param {string} content */
 function writeNew(root, file, content) {
   if (existsSync(join(root, file))) return `kept ${file} (exists)`
@@ -62,7 +50,7 @@ function writeNew(root, file, content) {
 }
 
 /**
- * Sets a git repo up for chochin (harness-neutral); never overwrites a file, so it's safe to run again.
+ * Sets a git repo up for chochin (harness-neutral); never overwrites existing files.
  * @param {string} root @returns {string[]}
  */
 export function init(root) {
@@ -72,7 +60,6 @@ export function init(root) {
   return [...done.map((line) => `  ${line}`), "", ...lintSummary(root)]
 }
 
-/** What follows `init`, said once however many repos it set up. */
 export const NEXT_STEPS = [
   "Next:",
   `  Claude Code: claude plugin marketplace add ${MARKETPLACE.repo} && claude plugin install chochin@${MARKETPLACE.name}`,
@@ -81,19 +68,18 @@ export const NEXT_STEPS = [
 ]
 
 /**
- * The git repos below `cwd`, two levels down, then the one holding `cwd`, numbered and each marked by whether
- * it uses chochin, for a person to pick the ones to set up. Empty when there are none.
+ * Lists git repos up to two levels below `cwd`, then the repo holding `cwd`, marked by chochin setup status.
  * @param {string} cwd @returns {string[]}
  */
 export function repoList(cwd) {
   const below = reposUnder(cwd, 2, (path) => existsSync(join(path, ".git"))).sort()
   /** @type {{ root: string, label: string }[]} */
-  const entries = below.map((root) => ({ root, label: relative(cwd, root).split(sep).join("/") }))
+  const entries = below.map((root) => ({ root, label: toPosix(relative(cwd, root)) }))
   let holding = null
   try {
     holding = repoRoot(cwd)
   } catch {}
-  if (holding) entries.push({ root: holding, label: relative(cwd, holding).split(sep).join("/") || "." })
+  if (holding) entries.push({ root: holding, label: toPosix(relative(cwd, holding)) || "." })
   const width = Math.max(0, ...entries.map((e) => e.label.length))
   const number = String(entries.length).length
   return entries.map((e, i) => {
@@ -103,15 +89,11 @@ export function repoList(cwd) {
   })
 }
 
-/**
- * What lint finds in the repo as it stands, so code that already looks like a marker (fixtures, generated
- * code) shows up while the repo is set up, not as the Stop hook blocking an agent's first turn.
- * @param {string} root
- */
+/** @param {string} root */
 function lintSummary(root) {
   const { errors } = lint(root)
   if (errors.length === 0) return ["chochin lint passes."]
-  /** @type {Map<string, import("./lint.mjs").Finding[]>} */
+  /** @type {Map<string, import("../records/lint.mjs").Finding[]>} */
   const byFolder = new Map()
   for (const e of errors) {
     const slash = e.where.indexOf("/")
@@ -123,11 +105,15 @@ function lintSummary(root) {
     if (found.length > 3) lines.push(`  ${folder}  ${found.length} errors, such as ${found[0].where}: ${found[0].message}`)
     else found.forEach((e) => lines.push(`  ${e.where}: ${e.message}`))
   }
-  /** @param {import("./lint.mjs").Finding} e */
+  /** @param {import("../records/lint.mjs").Finding} e */
   const isMarker = (e) => e.message.startsWith("marker names no record")
-  if (errors.some(isMarker))
-    lines.push(`Markers in fixtures or generated code: list their folders in ${CONFIG_FILE}, as in skip: [test/, generated/]. Then run chochin lint again.`)
-  if (!errors.every(isMarker))
+  if (errors.some(isMarker)) {
+    lines.push(
+      `Markers in fixtures or generated code: list their folders in ${CONFIG_FILE}, as in skip: [test/, generated/]. Then run chochin lint again.`,
+    )
+  }
+  if (!errors.every(isMarker)) {
     lines.push("Errors in the records themselves are fixed through the maintaining-decisions skill.")
+  }
   return lines
 }

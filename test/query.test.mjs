@@ -15,10 +15,10 @@ function repo() {
 describe("list", () => {
   it("defaults to accepted and undecided, newest first", () => {
     const r = repo()
-      .write("docs/adr/older.md", record({ date: "2026-01-01", title: "Older" }))
-      .write("docs/adr/newer.md", record({ date: "2026-05-01", title: "Newer" }))
-      .write("docs/adr/open.md", record({ status: "undecided", date: "2026-03-01", title: "Open" }))
-      .write("docs/adr/gone.md", record({ status: "deprecated", date: "2026-06-01", title: "Gone" }))
+      .write("docs/chochin/adr/older.md", record({ date: "2026-01-01", title: "Older" }))
+      .write("docs/chochin/adr/newer.md", record({ date: "2026-05-01", title: "Newer" }))
+      .write("docs/chochin/adr/open.md", record({ status: "undecided", date: "2026-03-01", title: "Open" }))
+      .write("docs/chochin/adr/gone.md", record({ status: "deprecated", date: "2026-06-01", title: "Gone" }))
     expect(r.cli("list").out.split("\n")).toEqual([
       "newer  [accepted]  Newer — Do the thing.",
       "open  [undecided]  Open — An open question.",
@@ -29,8 +29,8 @@ describe("list", () => {
 
   it("filters by tag", () => {
     const r = repo()
-      .write("docs/adr/a.md", record({ tags: ["api"] }))
-      .write("docs/adr/b.md", record({ tags: ["batching"] }))
+      .write("docs/chochin/adr/a.md", record({ tags: ["api"] }))
+      .write("docs/chochin/adr/b.md", record({ tags: ["batching"] }))
     expect(r.cli("list", "--tag", "batching").out).toMatch(/^b {2}/)
   })
 
@@ -42,19 +42,32 @@ describe("list", () => {
 describe("search", () => {
   it("ranks a title hit above a body hit", () => {
     const r = repo()
-      .write("docs/adr/body-hit.md", record({ date: "2026-09-01", body: record().split("# A title\n\n")[1].replace("Because.", "Because of caching.") }))
-      .write("docs/adr/title-hit.md", record({ date: "2026-01-01", title: "Caching API responses" }))
-      .write("docs/adr/no-hit.md", record())
+      .write("docs/chochin/adr/body-hit.md", record({ date: "2026-09-01", body: record().split("# A title\n\n")[1].replace("Because.", "Because of caching.") }))
+      .write("docs/chochin/adr/title-hit.md", record({ date: "2026-01-01", title: "Caching API responses" }))
+      .write("docs/chochin/adr/no-hit.md", record())
     const lines = r.cli("search", "caching").out.split("\n").filter((l) => !l.startsWith("Not keywords"))
     expect(lines.map((l) => l.split(" ")[0])).toEqual(["title-hit", "body-hit"])
+  })
+
+  it("strips punctuation/stopwords, avoids substring false positives, stems words, and boosts Reuse", () => {
+    const reuseBody = record().split("# A title\n\n")[1].replace("The thing.", "Use retryBackoff() from src/retry.ts.")
+    const whyBody = record().split("# A title\n\n")[1].replace("Because.", "Because retries happen.")
+    const falseSubstr = record().split("# A title\n\n")[1].replace("Because.", "Dialog box.")
+    const r = repo()
+      .write("docs/chochin/adr/reuse-hit.md", record({ date: "2026-01-01", body: reuseBody }))
+      .write("docs/chochin/adr/why-hit.md", record({ date: "2026-09-01", body: whyBody }))
+      .write("docs/chochin/adr/dialog.md", record({ date: "2026-09-02", body: falseSubstr }))
+    const retryLines = r.cli("search", "how do we retry, backoff?").out.split("\n").filter((l) => !l.startsWith("Not keywords"))
+    expect(retryLines.map((l) => l.split(" ")[0])).toEqual(["reuse-hit", "why-hit"])
+    expect(r.cli("search", "log").out.split("\n")[0]).toBe("No records match.")
   })
 })
 
 describe("for", () => {
   it("reports scope and marker matches with the reason", () => {
     const r = repo()
-      .write("docs/adr/by-scope.md", record({ scope: ["src/**/*.cs"] }))
-      .write("docs/adr/by-marker.md", record({ scope: ["web/**"] }))
+      .write("docs/chochin/adr/by-scope.md", record({ scope: ["src/**/*.cs"] }))
+      .write("docs/chochin/adr/by-marker.md", record({ scope: ["web/**"] }))
       .write("web/x.ts", "")
       .write("src/service.cs", "// ADR by-marker: why\nclass Service {}\n")
     const { code, out } = r.cli("for", "src/service.cs")
@@ -66,19 +79,19 @@ describe("for", () => {
   })
 
   it("matches a path that doesn't exist yet against scopes", () => {
-    const r = repo().write("docs/adr/a.md", record({ scope: ["src/**"] }))
+    const r = repo().write("docs/chochin/adr/a.md", record({ scope: ["src/**"] }))
     expect(r.cli("for", "src/planned/new.cs").out).toContain("a  [accepted]")
   })
 
   it("expands a directory to the files under it", () => {
-    const r = repo().write("docs/adr/a.md", record({ scope: ["src/*.cs"] }))
+    const r = repo().write("docs/chochin/adr/a.md", record({ scope: ["src/*.cs"] }))
     expect(r.cli("for", "src").out).toContain("a  [accepted]")
   })
 
   it("lists stale markers separately", () => {
     const r = repo()
-      .write("docs/adr/old.md", record({ status: "superseded", supersededBy: "new" }))
-      .write("docs/adr/new.md", record({ supersedes: ["old"], scope: ["web/**"] }))
+      .write("docs/chochin/adr/old.md", record({ status: "superseded", supersededBy: "new" }))
+      .write("docs/chochin/adr/new.md", record({ supersedes: ["old"], scope: ["web/**"] }))
       .write("web/x.ts", "")
       .write("src/a.ts", "// ADR old: why\n")
     const out = r.cli("for", "src/a.ts").out
@@ -89,9 +102,9 @@ describe("for", () => {
 
   it("--diff includes uncommitted and untracked changes since the merge base", () => {
     const r = repo()
-      .write("docs/adr/cs.md", record({ scope: ["src/*.cs"] }))
-      .write("docs/adr/ts.md", record({ scope: ["web/*.ts"] }))
-      .write("docs/adr/md.md", record({ scope: ["notes/*.md"] }))
+      .write("docs/chochin/adr/cs.md", record({ scope: ["src/*.cs"] }))
+      .write("docs/chochin/adr/ts.md", record({ scope: ["web/*.ts"] }))
+      .write("docs/chochin/adr/md.md", record({ scope: ["notes/*.md"] }))
       .write("web/a.ts", "")
       .write("notes/a.md", "")
       .commit()
@@ -112,10 +125,10 @@ describe("for", () => {
 describe("for --markdown", () => {
   function prRepo() {
     const r = repo()
-      .write("docs/adr/open.md", record({ status: "undecided", title: "Which one?", scope: ["src/**"] }))
-      .write("docs/adr/old.md", record({ title: "Old rule", decision: "Do the old thing." }))
-      .write("docs/adr/kept.md", record({ title: "Kept rule", scope: ["web/**"], decision: "Keep it." }))
-      .write("docs/adr/scoped.md", record({ title: "Scoped rule", scope: ["src/*.cs"], decision: "Scoped." }))
+      .write("docs/chochin/adr/open.md", record({ status: "undecided", title: "Which one?", scope: ["src/**"] }))
+      .write("docs/chochin/adr/old.md", record({ title: "Old rule", decision: "Do the old thing." }))
+      .write("docs/chochin/adr/kept.md", record({ title: "Kept rule", scope: ["web/**"], decision: "Keep it." }))
+      .write("docs/chochin/adr/scoped.md", record({ title: "Scoped rule", scope: ["src/*.cs"], decision: "Scoped." }))
       .write("web/a.ts", "")
       .commit()
     r.git("checkout", "-q", "-b", "feature")
@@ -124,10 +137,10 @@ describe("for --markdown", () => {
 
   it("names what happened to each record the diff adds or changes", () => {
     const r = prRepo()
-      .write("docs/adr/open.md", record({ title: "Pick A", decision: "Use A." }))
-      .write("docs/adr/old.md", record({ status: "superseded", supersededBy: "new", title: "Old rule" }))
-      .write("docs/adr/new.md", record({ supersedes: ["old"], title: "New rule", decision: "Do the new thing." }))
-      .write("docs/adr/kept.md", record({ title: "Kept rule, reworded", scope: ["web/**"], decision: "Keep it." }))
+      .write("docs/chochin/adr/open.md", record({ title: "Pick A", decision: "Use A." }))
+      .write("docs/chochin/adr/old.md", record({ status: "superseded", supersededBy: "new", title: "Old rule" }))
+      .write("docs/chochin/adr/new.md", record({ supersedes: ["old"], title: "New rule", decision: "Do the new thing." }))
+      .write("docs/chochin/adr/kept.md", record({ title: "Kept rule, reworded", scope: ["web/**"], decision: "Keep it." }))
       .commit()
     const out = r.cli("for", "--diff", "main", "--markdown").out
     expect(out).toContain("**Records this PR adds or changes** — merging accepts them.")
@@ -149,7 +162,7 @@ describe("for --markdown", () => {
 
   it("leaves a record the diff changes out of the records that apply", () => {
     const r = prRepo()
-      .write("docs/adr/kept.md", record({ title: "Kept rule", scope: ["web/**"], decision: "Keep it now." }))
+      .write("docs/chochin/adr/kept.md", record({ title: "Kept rule", scope: ["web/**"], decision: "Keep it now." }))
       .write("web/a.ts", "// ADR kept: why\n")
     const out = r.cli("for", "--diff", "main", "--markdown").out
     expect(out).toContain("- **edited** · `kept`")
@@ -158,7 +171,7 @@ describe("for --markdown", () => {
 
   it("lists stale markers", () => {
     const r = prRepo()
-      .write("docs/adr/old.md", record({ status: "superseded", supersededBy: "kept", title: "Old rule" }))
+      .write("docs/chochin/adr/old.md", record({ status: "superseded", supersededBy: "kept", title: "Old rule" }))
       .write("web/b.ts", "// ADR old: why\n")
     const out = r.cli("for", "--diff", "main", "--markdown").out
     expect(out).toContain("**Stale markers** — their record is superseded or deprecated.")
@@ -168,7 +181,7 @@ describe("for --markdown", () => {
   it("links titles under --link-base", () => {
     const r = prRepo().write("src/service.cs", "class Service {}\n")
     const out = r.cli("for", "--diff", "main", "--markdown", "--link-base", "https://x/blob/abc/").out
-    expect(out).toContain("- [Scoped rule](https://x/blob/abc/docs/adr/scoped.md) `accepted`")
+    expect(out).toContain("- [Scoped rule](https://x/blob/abc/docs/chochin/adr/scoped.md) `accepted`")
   })
 
   it("prints nothing when there is nothing to list", () => {
@@ -187,7 +200,7 @@ describe("for --markdown", () => {
 describe("refs", () => {
   it("lists every marker for a record", () => {
     const r = repo()
-      .write("docs/adr/a.md", record())
+      .write("docs/chochin/adr/a.md", record())
       .write("src/x.ts", "// ADR a: one\n")
       .write("src/y.conf", "x\n# ADR a: two\n")
     expect(r.cli("refs", "a").out.split("\n")).toEqual(["src/x.ts:1  ADR a: one", "src/y.conf:2  ADR a: two"])
