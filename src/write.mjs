@@ -1,6 +1,6 @@
 // @ts-check
-import { existsSync, writeFileSync } from "node:fs"
-import { isAbsolute, join, relative, resolve as resolvePath, sep } from "node:path"
+import { existsSync, mkdirSync, realpathSync, writeFileSync } from "node:fs"
+import { dirname, isAbsolute, join, relative, resolve as resolvePath, sep } from "node:path"
 import { isMap, isScalar, isSeq } from "yaml"
 import { CliError, listFiles } from "./repo.mjs"
 import { SLUG_RE, findRecord, recordDir, section, status, writeFrontmatter, writeRecord } from "./load.mjs"
@@ -80,6 +80,7 @@ export function createRecord(root, slug, opts) {
 
   if (opts.supersedes) assertSupersedable(root, opts.supersedes)
 
+  mkdirSync(dirname(join(root, file)), { recursive: true })
   writeFileSync(join(root, file), template(slug, { status: recordStatus, today: opts.today ?? new Date() }))
   if (opts.supersedes) supersede(root, opts.supersedes, slug)
   return file
@@ -171,7 +172,9 @@ function parseExemplar(root, cwd, spec) {
   const hash = spec.indexOf("#")
   const rawPath = hash < 0 ? spec : spec.slice(0, hash)
   const symbol = hash < 0 ? undefined : spec.slice(hash + 1)
-  const rel = relative(root, resolvePath(cwd, rawPath))
+  const abs = resolvePath(cwd, rawPath)
+  const resolved = existsSync(abs) ? realpathSync.native(abs) : abs
+  const rel = relative(root, resolved)
   if (rel === "" || rel.startsWith("..") || isAbsolute(rel)) throw new CliError(`${rawPath} is outside the repo`, 2)
   const path = rel.split(sep).join("/")
   return symbol === undefined ? { path } : { path, symbol }

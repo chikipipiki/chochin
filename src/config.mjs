@@ -35,7 +35,11 @@ export function findRoot(dir) {
 /** The nearest directory of `abs` that exists, so a file not yet written still finds its repo. @param {string} abs */
 function existingDir(abs) {
   let dir = dirname(abs)
-  while (!existsSync(dir)) dir = dirname(dir)
+  while (!existsSync(dir)) {
+    const parent = dirname(dir)
+    if (parent === dir) return null
+    dir = parent
+  }
   return dir
 }
 
@@ -47,6 +51,7 @@ function existingDir(abs) {
 export function locate(cwd, path) {
   const abs = resolve(cwd, path)
   const near = existsSync(abs) && statSync(abs).isDirectory() ? abs : existingDir(abs)
+  if (!near || !existsSync(near)) return null
   const dir = realpathSync.native(near)
   const real = existsSync(abs) ? realpathSync.native(abs) : join(dir, relative(near, abs))
   const root = findRoot(dir)

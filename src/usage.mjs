@@ -5,10 +5,7 @@ export const USAGE = `Usage: chochin [-C <dir>] <command>
   repos                                 the git repos up to two levels below, then the one holding this
                                         folder, numbered and marked "uses chochin" or "not set up"
   init [<dir>...]                       set up the git repo holding each <dir> (default: this one):
-                                        .chochin.yaml, tags.yaml, tools/chochin.mjs, and in .claude/settings.json
-                                        Bash(chochin:*) and the install nudge; never overwrites a file. Run in
-                                        a folder holding them, it also gives the folder those two settings
-  vendor                                replace tools/chochin.mjs with this version of chochin
+                                        .chochin.yaml and tags.yaml; never overwrites a file
 
   list [--tag t]... [--status s]        records, newest first (default status: accepted,undecided)
   search <text> [--tag t]... [--status s]
@@ -42,8 +39,9 @@ export const USAGE = `Usage: chochin [-C <dir>] <command>
   tags merge <from> <into>              retag records from <from> to <into>; renames if <into> is new
   tags remove <name>                    delete a tag no record uses
 
-  hook <name>                           run a Claude Code hook on the JSON input from stdin:
-                                        session-start, pre-edit, post-read, stop or nudge
+  hook <event> [--harness claude|agy]   run an agent lifecycle hook on the JSON input from stdin:
+                                        session-start, pre-edit, post-read, pre-invocation or stop
+                                        (default harness: claude)
 
 --status takes "all" or a comma list of accepted, undecided, superseded, deprecated.
 --tag matches records with any of the given tags. A search term that is a tag or one of its keywords
@@ -53,8 +51,12 @@ terms that found no tag: add one to a tag once it led you to a record another wa
 /** The commands that read the records, quoted from USAGE, each with its description lines. */
 const READ_COMMANDS = ["list", "search", "for", "show", "refs"]
 
-/** USAGE's entries for the read commands, as printed by `chochin help`. */
-export function readCommands() {
+/**
+ * USAGE's entries for the read commands, formatted with `cliCmd` so SessionStart briefings show the exact
+ * command to invoke in the active harness.
+ * @param {string} [cliCmd]
+ */
+export function readCommands(cliCmd = "chochin") {
   /** @type {string[][]} */
   const entries = []
   for (const line of USAGE.split("\n")) {
@@ -64,5 +66,5 @@ export function readCommands() {
   }
   return entries
     .filter((e) => e.length > 0 && READ_COMMANDS.includes(e[0].trim().split(/\s+/)[0]) && !e[0].includes("--markdown"))
-    .flat()
+    .flatMap(([head, ...rest]) => [head.replace(/^  /, `  ${cliCmd} `), ...rest])
 }

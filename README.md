@@ -1,12 +1,14 @@
 # chochin
 
-Architecture decision records kept in the repo, for people and agents. A CLI writes and checks the
-records; a Claude Code plugin briefs agents on the decisions behind the files they read and edit.
+Architecture decision records kept in the repo, for people and coding agents. A CLI writes and checks the
+records; a cross-harness plugin (Claude Code and Antigravity `agy`) briefs agents on the decisions and
+path-scoped rules behind the files they read and edit.
 
-- **Session start:** the agent is told where the records are, to search them before introducing a mechanism,
-  and how many questions are open; started above several repos, it's told which of them keep records.
+- **Session start:** the agent is told which repos keep records, how to invoke the `chochin` CLI, and to
+  search records before introducing a mechanism.
 - **Briefings:** after an agent reads a file, the records that apply to it (by `scope` glob or by an
-  `ADR <slug>:` pointer in the file) come back with the output, each once per agent.
+  `ADR <slug>:` pointer in the file) and matching path-scoped rules are injected, each once per agent, with
+  repo-relative paths so the agent can read full records directly.
 - **Pre-edit pause:** the first edit to a file under a record the agent hasn't seen is held once, with the
   records as the reason.
 - **Stop check:** before the agent hands back, `chochin lint` runs, and long comments near its changes are
@@ -14,7 +16,10 @@ records; a Claude Code plugin briefs agents on the decisions behind the files th
 
 ## Getting started
 
-Needs Node 18+ and git. Cross-harness setup guides (Claude Code, Antigravity CLI `agy`, OpenCode) are in progress.
+Needs Node 18+ and git. The single plugin package at `plugins/chochin/` ships manifests for both Claude Code
+(`.claude-plugin/plugin.json`) and Antigravity CLI `agy` (`.antigravity-plugin/plugin.json` + `hooks.json`),
+with no per-repo vendoring required. Run `npx chochin lint` in CI (or `node plugins/chochin/lib/chochin.mjs lint`
+from this repo).
 
 ## Settings
 
@@ -24,7 +29,7 @@ All optional, in `.chochin.yaml`:
 |---|---|---|
 | `records` | `docs/adr` | Where the records and `tags.yaml` live. |
 | `marker` | `ADR` | The word in code pointers: `// ADR <slug>: why`. |
-| `skip` | none | Folders or files whose markers and comments are ignored, such as generated code. `.chochin.yaml` and `tools/chochin.mjs` are always ignored. |
+| `skip` | none | Folders or files whose markers and comments are ignored, such as generated code. `.chochin.yaml` (and legacy `tools/chochin.mjs`) are always ignored. |
 | `comments` | off | The long-comment check; the block being present turns it on. |
 | `comments.rule` | none | The prose on how to classify a flagged comment; named in the message. |
 | `comments.max-lines` | `2` | A comment block longer than this is flagged. |
@@ -41,5 +46,5 @@ Developing needs Node 20+ (the tests run on vitest 4); CI also runs the built bu
 ```sh
 npm ci
 npm test
-npm run build    # writes plugin/lib/chochin.mjs; commit it, CI fails when it's stale
+npm run build    # writes plugins/chochin/lib/chochin.mjs; commit it, CI fails when it's stale
 ```

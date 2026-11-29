@@ -10,6 +10,6 @@ The rule the Stop hook points at when it flags a long comment in or near a chang
   1. **History** ("this used to…", "before X"): delete it; git holds history.
   2. **A why that applies beyond this spot:** it belongs in a record (`docs/adr/`), with a one-line
      `// CHOCHIN <slug>: <why>` marker here.
-  3. **A local why** (a Node or Claude Code quirk, a subtle algorithm, a Windows path detail): it stays,
+  3. **A local why** (a Node or harness quirk, a subtle algorithm, a Windows path detail): it stays,
      whatever its length, with `WHY:` at the start of its first line.
   4. **API docs** (JSDoc `/** */`, including `@typedef` blocks): exempt.

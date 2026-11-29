@@ -3996,10 +3996,10 @@ var require_resolve_block_map = __commonJS({
       let offset = bm.offset;
       let commentEnd = null;
       for (const collItem of bm.items) {
-        const { start, key, sep: sep6, value } = collItem;
+        const { start, key, sep: sep5, value } = collItem;
         const keyProps = resolveProps.resolveProps(start, {
           indicator: "explicit-key-ind",
-          next: key ?? sep6?.[0],
+          next: key ?? sep5?.[0],
           offset,
           onError,
           parentIndent: bm.indent,
@@ -4013,7 +4013,7 @@ var require_resolve_block_map = __commonJS({
             else if ("indent" in key && key.indent !== bm.indent)
               onError(offset, "BAD_INDENT", startColMsg);
           }
-          if (!keyProps.anchor && !keyProps.tag && !sep6) {
+          if (!keyProps.anchor && !keyProps.tag && !sep5) {
             commentEnd = keyProps.end;
             if (keyProps.comment) {
               if (map.comment)
@@ -4037,7 +4037,7 @@ var require_resolve_block_map = __commonJS({
         ctx.atKey = false;
         if (utilMapIncludes.mapIncludes(ctx, map.items, keyNode))
           onError(keyStart, "DUPLICATE_KEY", "Map keys must be unique");
-        const valueProps = resolveProps.resolveProps(sep6 ?? [], {
+        const valueProps = resolveProps.resolveProps(sep5 ?? [], {
           indicator: "map-value-ind",
           next: value,
           offset: keyNode.range[2],
@@ -4053,7 +4053,7 @@ var require_resolve_block_map = __commonJS({
             if (ctx.options.strict && keyProps.start < valueProps.found.offset - 1024)
               onError(keyNode.range, "KEY_OVER_1024_CHARS", "The : indicator must be at most 1024 chars after the start of an implicit block mapping key");
           }
-          const valueNode = value ? composeNode(ctx, value, valueProps, onError) : composeEmptyNode(ctx, offset, sep6, null, valueProps, onError);
+          const valueNode = value ? composeNode(ctx, value, valueProps, onError) : composeEmptyNode(ctx, offset, sep5, null, valueProps, onError);
           if (ctx.schema.compat)
             utilFlowIndentCheck.flowIndentCheck(bm.indent, value, onError);
           offset = valueNode.range[2];
@@ -4144,7 +4144,7 @@ var require_resolve_end = __commonJS({
       let comment = "";
       if (end) {
         let hasSpace = false;
-        let sep6 = "";
+        let sep5 = "";
         for (const token of end) {
           const { source, type } = token;
           switch (type) {
@@ -4158,13 +4158,13 @@ var require_resolve_end = __commonJS({
               if (!comment)
                 comment = cb;
               else
-                comment += sep6 + cb;
-              sep6 = "";
+                comment += sep5 + cb;
+              sep5 = "";
               break;
             }
             case "newline":
               if (comment)
-                sep6 += source;
+                sep5 += source;
               hasSpace = true;
               break;
             default:
@@ -4207,18 +4207,18 @@ var require_resolve_flow_collection = __commonJS({
       let offset = fc.offset + fc.start.source.length;
       for (let i = 0; i < fc.items.length; ++i) {
         const collItem = fc.items[i];
-        const { start, key, sep: sep6, value } = collItem;
+        const { start, key, sep: sep5, value } = collItem;
         const props = resolveProps.resolveProps(start, {
           flow: fcName,
           indicator: "explicit-key-ind",
-          next: key ?? sep6?.[0],
+          next: key ?? sep5?.[0],
           offset,
           onError,
           parentIndent: fc.indent,
           startOnNewline: false
         });
         if (!props.found) {
-          if (!props.anchor && !props.tag && !sep6 && !value) {
+          if (!props.anchor && !props.tag && !sep5 && !value) {
             if (i === 0 && props.comma)
               onError(props.comma, "UNEXPECTED_TOKEN", `Unexpected , in ${fcName}`);
             else if (i < fc.items.length - 1)
@@ -4272,8 +4272,8 @@ var require_resolve_flow_collection = __commonJS({
             }
           }
         }
-        if (!isMap4 && !sep6 && !props.found) {
-          const valueNode = value ? composeNode(ctx, value, props, onError) : composeEmptyNode(ctx, props.end, sep6, null, props, onError);
+        if (!isMap4 && !sep5 && !props.found) {
+          const valueNode = value ? composeNode(ctx, value, props, onError) : composeEmptyNode(ctx, props.end, sep5, null, props, onError);
           coll.items.push(valueNode);
           offset = valueNode.range[2];
           if (isBlock(value))
@@ -4285,7 +4285,7 @@ var require_resolve_flow_collection = __commonJS({
           if (isBlock(key))
             onError(keyNode.range, "BLOCK_IN_FLOW", blockMsg);
           ctx.atKey = false;
-          const valueProps = resolveProps.resolveProps(sep6 ?? [], {
+          const valueProps = resolveProps.resolveProps(sep5 ?? [], {
             flow: fcName,
             indicator: "map-value-ind",
             next: value,
@@ -4296,8 +4296,8 @@ var require_resolve_flow_collection = __commonJS({
           });
           if (valueProps.found) {
             if (!isMap4 && !props.found && ctx.options.strict) {
-              if (sep6)
-                for (const st of sep6) {
+              if (sep5)
+                for (const st of sep5) {
                   if (st === valueProps.found)
                     break;
                   if (st.type === "newline") {
@@ -4314,7 +4314,7 @@ var require_resolve_flow_collection = __commonJS({
             else
               onError(valueProps.start, "MISSING_CHAR", `Missing , or : between ${fcName} items`);
           }
-          const valueNode = value ? composeNode(ctx, value, valueProps, onError) : valueProps.found ? composeEmptyNode(ctx, valueProps.end, sep6, null, valueProps, onError) : null;
+          const valueNode = value ? composeNode(ctx, value, valueProps, onError) : valueProps.found ? composeEmptyNode(ctx, valueProps.end, sep5, null, valueProps, onError) : null;
           if (valueNode) {
             if (isBlock(value))
               onError(valueNode.range, "BLOCK_IN_FLOW", blockMsg);
@@ -4494,7 +4494,7 @@ var require_resolve_block_scalar = __commonJS({
           chompStart = i + 1;
       }
       let value = "";
-      let sep6 = "";
+      let sep5 = "";
       let prevMoreIndented = false;
       for (let i = 0; i < contentStart; ++i)
         value += lines[i][0].slice(trimIndent) + "\n";
@@ -4511,24 +4511,24 @@ var require_resolve_block_scalar = __commonJS({
           indent = "";
         }
         if (type === Scalar.Scalar.BLOCK_LITERAL) {
-          value += sep6 + indent.slice(trimIndent) + content;
-          sep6 = "\n";
+          value += sep5 + indent.slice(trimIndent) + content;
+          sep5 = "\n";
         } else if (indent.length > trimIndent || content[0] === "	") {
-          if (sep6 === " ")
-            sep6 = "\n";
-          else if (!prevMoreIndented && sep6 === "\n")
-            sep6 = "\n\n";
-          value += sep6 + indent.slice(trimIndent) + content;
-          sep6 = "\n";
+          if (sep5 === " ")
+            sep5 = "\n";
+          else if (!prevMoreIndented && sep5 === "\n")
+            sep5 = "\n\n";
+          value += sep5 + indent.slice(trimIndent) + content;
+          sep5 = "\n";
           prevMoreIndented = true;
         } else if (content === "") {
-          if (sep6 === "\n")
+          if (sep5 === "\n")
             value += "\n";
           else
-            sep6 = "\n";
+            sep5 = "\n";
         } else {
-          value += sep6 + content;
-          sep6 = " ";
+          value += sep5 + content;
+          sep5 = " ";
           prevMoreIndented = false;
         }
       }
@@ -4711,25 +4711,25 @@ var require_resolve_flow_scalar = __commonJS({
         trimBoth = /^[ \t]+|[ \t]+$/g;
       }
       let res = match[1].replace(trimEnd, "");
-      let sep6 = " ";
+      let sep5 = " ";
       let pos = line.lastIndex;
       while (match = line.exec(source)) {
         const lm = match[1].replace(trimBoth, "");
         if (lm === "") {
-          if (sep6 === "\n")
-            res += sep6;
+          if (sep5 === "\n")
+            res += sep5;
           else
-            sep6 = "\n";
+            sep5 = "\n";
         } else {
-          res += sep6 + lm;
-          sep6 = " ";
+          res += sep5 + lm;
+          sep5 = " ";
         }
         pos = line.lastIndex;
       }
       const last = /[ \t]*(.*)/sy;
       last.lastIndex = pos;
       match = last.exec(source);
-      return res + sep6 + (match?.[1] ?? "");
+      return res + sep5 + (match?.[1] ?? "");
     }
     function doubleQuotedValue(source, onError) {
       let res = "";
@@ -5539,14 +5539,14 @@ var require_cst_stringify = __commonJS({
         }
       }
     }
-    function stringifyItem({ start, key, sep: sep6, value }) {
+    function stringifyItem({ start, key, sep: sep5, value }) {
       let res = "";
       for (const st of start)
         res += st.source;
       if (key)
         res += stringifyToken(key);
-      if (sep6)
-        for (const st of sep6)
+      if (sep5)
+        for (const st of sep5)
           res += st.source;
       if (value)
         res += stringifyToken(value);
@@ -6713,18 +6713,18 @@ var require_parser = __commonJS({
         if (this.type === "map-value-ind") {
           const prev = getPrevProps(this.peek(2));
           const start = getFirstKeyStartProps(prev);
-          let sep6;
+          let sep5;
           if (scalar.end) {
-            sep6 = scalar.end;
-            sep6.push(this.sourceToken);
+            sep5 = scalar.end;
+            sep5.push(this.sourceToken);
             delete scalar.end;
           } else
-            sep6 = [this.sourceToken];
+            sep5 = [this.sourceToken];
           const map = {
             type: "block-map",
             offset: scalar.offset,
             indent: scalar.indent,
-            items: [{ start, key: scalar, sep: sep6 }]
+            items: [{ start, key: scalar, sep: sep5 }]
           };
           this.onKeyLine = true;
           this.stack[this.stack.length - 1] = map;
@@ -6877,15 +6877,15 @@ var require_parser = __commonJS({
                 } else if (isFlowToken(it.key) && !includesToken(it.sep, "newline")) {
                   const start2 = getFirstKeyStartProps(it.start);
                   const key = it.key;
-                  const sep6 = it.sep;
-                  sep6.push(this.sourceToken);
+                  const sep5 = it.sep;
+                  sep5.push(this.sourceToken);
                   delete it.key;
                   delete it.sep;
                   this.stack.push({
                     type: "block-map",
                     offset: this.offset,
                     indent: this.indent,
-                    items: [{ start: start2, key, sep: sep6 }]
+                    items: [{ start: start2, key, sep: sep5 }]
                   });
                 } else if (start.length > 0) {
                   it.sep = it.sep.concat(start, this.sourceToken);
@@ -7079,13 +7079,13 @@ var require_parser = __commonJS({
             const prev = getPrevProps(parent);
             const start = getFirstKeyStartProps(prev);
             fixFlowSeqItems(fc);
-            const sep6 = fc.end.splice(1, fc.end.length);
-            sep6.push(this.sourceToken);
+            const sep5 = fc.end.splice(1, fc.end.length);
+            sep5.push(this.sourceToken);
             const map = {
               type: "block-map",
               offset: fc.offset,
               indent: fc.indent,
-              items: [{ start, key: fc, sep: sep6 }]
+              items: [{ start, key: fc, sep: sep5 }]
             };
             this.onKeyLine = true;
             this.stack[this.stack.length - 1] = map;
@@ -9140,8 +9140,8 @@ var require_picomatch2 = __commonJS({
 });
 
 // src/cli.mjs
-import { existsSync as existsSync15, readFileSync as readFileSync15, realpathSync as realpathSync4 } from "node:fs";
-import { isAbsolute as isAbsolute4, join as join16, relative as relative6, resolve as resolvePath2, sep as sep5 } from "node:path";
+import { existsSync as existsSync13, readFileSync as readFileSync12, realpathSync as realpathSync6 } from "node:fs";
+import { join as join14, resolve as resolvePath2 } from "node:path";
 import { fileURLToPath as fileURLToPath2 } from "node:url";
 import { parseArgs } from "node:util";
 
@@ -9215,7 +9215,7 @@ function showAt(root, commit, path) {
 }
 
 // src/init.mjs
-import { copyFileSync, existsSync as existsSync6, mkdirSync, readFileSync as readFileSync6, writeFileSync as writeFileSync3 } from "node:fs";
+import { existsSync as existsSync6, mkdirSync, readFileSync as readFileSync6, writeFileSync as writeFileSync3 } from "node:fs";
 import { basename, dirname as dirname2, join as join7, relative as relative2, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -9239,12 +9239,17 @@ function findRoot(dir) {
 }
 function existingDir(abs) {
   let dir = dirname(abs);
-  while (!existsSync2(dir)) dir = dirname(dir);
+  while (!existsSync2(dir)) {
+    const parent = dirname(dir);
+    if (parent === dir) return null;
+    dir = parent;
+  }
   return dir;
 }
 function locate(cwd, path) {
   const abs = resolve(cwd, path);
   const near = existsSync2(abs) && statSync2(abs).isDirectory() ? abs : existingDir(abs);
+  if (!near || !existsSync2(near)) return null;
   const dir = realpathSync2.native(near);
   const real = existsSync2(abs) ? realpathSync2.native(abs) : join2(dir, relative(near, abs));
   const root = findRoot(dir);
@@ -9921,10 +9926,7 @@ function lint(root, opts = {}) {
 
 // src/init.mjs
 var MARKETPLACE = { name: "chochin", repo: "chikipipiki/chochin" };
-var PLUGIN = `chochin@${MARKETPLACE.name}`;
 var INSTALL_HELP = `Install guide: https://github.com/chikipipiki/chochin#getting-started`;
-var SETTINGS = ".claude/settings.json";
-var ALLOW = "Bash(chochin:*)";
 var CONFIG_TEMPLATE = `# chochin: architecture decision records kept in this repo.
 # Every setting is optional. Each is commented out, showing its default, or an example where it has none.
 
@@ -9956,10 +9958,7 @@ var TAGS_TEMPLATE = `# The tag vocabulary. Each tag says what it covers and the 
 `;
 function bundlePath() {
   const self = fileURLToPath(import.meta.url);
-  return basename(self) === "chochin.mjs" ? self : fileURLToPath(new URL("../plugin/lib/chochin.mjs", import.meta.url));
-}
-function bundleVersion(path) {
-  return /^\/\/ chochin (\S+)$/m.exec(readFileSync6(path, "utf8").slice(0, 300))?.[1] ?? null;
+  return basename(self) === "chochin.mjs" ? self : fileURLToPath(new URL("../plugins/chochin/lib/chochin.mjs", import.meta.url));
 }
 function writeNew(root, file, content) {
   if (existsSync6(join7(root, file))) return `kept ${file} (exists)`;
@@ -9967,57 +9966,17 @@ function writeNew(root, file, content) {
   writeFileSync3(join7(root, file), content);
   return `wrote ${file}`;
 }
-var isNudge = (command) => typeof command === "string" && command.includes("chochin.mjs") && command.endsWith(" hook nudge");
-function sessionSettings(dir, vendored, { ifPresent = false } = {}) {
-  const path = join7(dir, SETTINGS);
-  let settings = {};
-  if (existsSync6(path)) {
-    try {
-      settings = JSON.parse(readFileSync6(path, "utf8"));
-    } catch {
-      throw new CliError(`${SETTINGS} isn't valid JSON; fix it, then run chochin init again`, 1);
-    }
-  }
-  const changes = [];
-  const allow = (settings.permissions ??= {}).allow ??= [];
-  if (!allow.includes(ALLOW)) {
-    allow.push(ALLOW);
-    changes.push(`${ALLOW} allowed`);
-  }
-  const file = `"\${CLAUDE_PROJECT_DIR}/${vendored.replace(/["$`\\]/g, "\\$&")}"`;
-  const command = ifPresent ? `[ ! -f ${file} ] || node ${file} hook nudge` : `node ${file} hook nudge`;
-  const starts = (settings.hooks ??= {}).SessionStart ??= [];
-  const existing = starts.flatMap((group) => group.hooks ?? []).find((hook) => isNudge(hook.command));
-  if (!existing) {
-    starts.push({ hooks: [{ type: "command", command, timeout: 10 }] });
-    changes.push("install nudge added");
-  } else if (existing.command !== command) {
-    existing.command = command;
-    changes.push(`install nudge now runs ${vendored}`);
-  }
-  if (changes.length === 0) return `kept ${SETTINGS} (${ALLOW} allowed, install nudge set)`;
-  mkdirSync(dirname2(path), { recursive: true });
-  writeFileSync3(path, JSON.stringify(settings, null, 2) + "\n");
-  return `updated ${SETTINGS} (${changes.join(", ")})`;
-}
-function init(root, bundle) {
+function init(root) {
   const done = [writeNew(root, CONFIG_FILE, CONFIG_TEMPLATE)];
   config(root);
-  done.push(writeNew(root, tagsFile(root), TAGS_TEMPLATE), sessionSettings(root, VENDORED));
-  if (existsSync6(join7(root, VENDORED))) done.push(`kept ${VENDORED} (chochin vendor updates it)`);
-  else {
-    mkdirSync(join7(root, dirname2(VENDORED)), { recursive: true });
-    copyFileSync(bundle, join7(root, VENDORED));
-    done.push(`wrote ${VENDORED} (chochin ${bundleVersion(bundle) ?? "dev"}) for CI and plain terminals`);
-  }
+  done.push(writeNew(root, tagsFile(root), TAGS_TEMPLATE));
   return [...done.map((line) => `  ${line}`), "", ...lintSummary(root)];
 }
 var NEXT_STEPS = [
   "Next:",
-  `  Each person, once per machine: claude plugin marketplace add ${MARKETPLACE.repo}`,
-  `                                 claude plugin install ${PLUGIN}   (user scope, the default: once covers every repo)`,
-  `                                 ${INSTALL_HELP}`,
-  `  CI: run \`node ${VENDORED} lint\` on every pull request.`
+  `  Claude Code: claude plugin marketplace add ${MARKETPLACE.repo} && claude plugin install chochin@${MARKETPLACE.name}`,
+  `  Antigravity (agy): register plugins/chochin via .agents/plugins.json (${INSTALL_HELP})`,
+  "  CI: run `npx chochin lint` on every pull request."
 ];
 function repoList(cwd) {
   const below = reposUnder(cwd, 2, (path) => existsSync6(join7(path, ".git"))).sort();
@@ -10054,21 +10013,8 @@ function lintSummary(root) {
   if (errors.some(isMarker))
     lines.push(`Markers in fixtures or generated code: list their folders in ${CONFIG_FILE}, as in skip: [test/, generated/]. Then run chochin lint again.`);
   if (!errors.every(isMarker))
-    lines.push("Errors in the records themselves are fixed through the chochin:maintaining-decisions skill.");
+    lines.push("Errors in the records themselves are fixed through the maintaining-decisions skill.");
   return lines;
-}
-function vendor(root, bundle) {
-  const target = join7(root, VENDORED);
-  const to = bundleVersion(bundle) ?? "dev";
-  if (!existsSync6(target)) {
-    mkdirSync(dirname2(target), { recursive: true });
-    copyFileSync(bundle, target);
-    return `wrote ${VENDORED} (chochin ${to})`;
-  }
-  if (readFileSync6(target, "utf8") === readFileSync6(bundle, "utf8")) return `${VENDORED} is already chochin ${to}`;
-  const from = bundleVersion(target) ?? "unknown";
-  copyFileSync(bundle, target);
-  return `updated ${VENDORED}: chochin ${from} \u2192 ${to}`;
 }
 
 // src/query.mjs
@@ -10250,8 +10196,8 @@ function refs(root, slug) {
 
 // src/write.mjs
 var import_yaml4 = __toESM(require_dist(), 1);
-import { existsSync as existsSync8, writeFileSync as writeFileSync4 } from "node:fs";
-import { isAbsolute as isAbsolute2, join as join9, relative as relative3, resolve as resolvePath, sep as sep2 } from "node:path";
+import { existsSync as existsSync8, mkdirSync as mkdirSync2, realpathSync as realpathSync3, writeFileSync as writeFileSync4 } from "node:fs";
+import { dirname as dirname3, isAbsolute as isAbsolute2, join as join9, relative as relative3, resolve as resolvePath, sep as sep2 } from "node:path";
 function isoDate(d) {
   const pad = (n) => String(n).padStart(2, "0");
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
@@ -10310,6 +10256,7 @@ function createRecord(root, slug, opts) {
   const file = `${recordDir(root)}/${slug}.md`;
   if (existsSync8(join9(root, file))) throw new CliError(`${file} already exists`, 1);
   if (opts.supersedes) assertSupersedable(root, opts.supersedes);
+  mkdirSync2(dirname3(join9(root, file)), { recursive: true });
   writeFileSync4(join9(root, file), template(slug, { status: recordStatus, today: opts.today ?? /* @__PURE__ */ new Date() }));
   if (opts.supersedes) supersede(root, opts.supersedes, slug);
   return file;
@@ -10373,7 +10320,9 @@ function parseExemplar(root, cwd, spec) {
   const hash = spec.indexOf("#");
   const rawPath = hash < 0 ? spec : spec.slice(0, hash);
   const symbol = hash < 0 ? void 0 : spec.slice(hash + 1);
-  const rel = relative3(root, resolvePath(cwd, rawPath));
+  const abs = resolvePath(cwd, rawPath);
+  const resolved = existsSync8(abs) ? realpathSync3.native(abs) : abs;
+  const rel = relative3(root, resolved);
   if (rel === "" || rel.startsWith("..") || isAbsolute2(rel)) throw new CliError(`${rawPath} is outside the repo`, 2);
   const path = rel.split(sep2).join("/");
   return symbol === void 0 ? { path } : { path, symbol };
@@ -10531,7 +10480,7 @@ function changedLines(root, ref) {
   const base = mergeBase(root, ref);
   const changed = /* @__PURE__ */ new Map();
   let file = "";
-  const diff = git(["diff", "-M", "-U0", "--no-color", "--no-ext-diff", "--src-prefix=a/", "--dst-prefix=b/", base], root);
+  const diff = git(["-c", "core.quotepath=false", "diff", "-M", "-U0", "--no-color", "--no-ext-diff", "--src-prefix=a/", "--dst-prefix=b/", base], root);
   for (const line of diff.split("\n")) {
     if (line.startsWith("+++ ")) {
       file = line === "+++ /dev/null" ? "" : line.slice(6);
@@ -10585,228 +10534,13 @@ function formatBlock(b) {
   return `${b.file}:${b.line}  ${b.first}`;
 }
 
-// src/hooks/post-read.mjs
-import { existsSync as existsSync11, readFileSync as readFileSync10, statSync as statSync5 } from "node:fs";
-import { resolve as resolve3 } from "node:path";
+// src/hooks/adapters/agy.mjs
+import { createHash as createHash4 } from "node:crypto";
+import { readFileSync as readFileSync10 } from "node:fs";
 
-// src/hooks/rules.mjs
-var import_picomatch3 = __toESM(require_picomatch2(), 1);
-var import_yaml5 = __toESM(require_dist(), 1);
-import { readdirSync as readdirSync3, readFileSync as readFileSync9 } from "node:fs";
-import { join as join12, sep as sep3 } from "node:path";
-
-// src/hooks/session.mjs
-import { existsSync as existsSync10, mkdirSync as mkdirSync2, readFileSync as readFileSync8, writeFileSync as writeFileSync5 } from "node:fs";
-import { tmpdir } from "node:os";
-import { join as join11 } from "node:path";
-function openSession(input, stateDir = tmpdir()) {
-  const id = input.session_id ? [input.session_id, input.agent_id].filter(Boolean).join("-") : null;
-  const path = id ? join11(stateDir, `chochin-session-${id.replace(/[^A-Za-z0-9_-]/g, "")}.json`) : null;
-  const state = { shown: [], flagged: [], roots: [] };
-  if (path && existsSync10(path)) Object.assign(state, JSON.parse(readFileSync8(path, "utf8")));
-  return {
-    state,
-    save() {
-      if (!path) return;
-      mkdirSync2(stateDir, { recursive: true });
-      writeFileSync5(path, JSON.stringify(state));
-    }
-  };
-}
-function seen(root, key) {
-  return `${root}\0${key}`;
-}
-function noteKnown(state, root, slugs) {
-  state.shown = [.../* @__PURE__ */ new Set([...state.shown, ...slugs.map((slug) => seen(root, slug))])];
-}
-function noteRoot(input, root, stateDir) {
-  const session = openSession({ session_id: input.session_id }, stateDir);
-  if (session.state.roots.includes(root)) return;
-  session.state.roots.push(root);
-  session.save();
-}
-function briefing(root, paths, state) {
-  const shown = new Set(state.shown);
-  const { applicable, stale } = applicableTo(root, loadRecords(root), paths);
-  const staleKey = ({ marker }) => seen(root, `stale:${marker.file}:${marker.slug}`);
-  const fresh = applicable.filter(({ record }) => !shown.has(seen(root, record.slug)));
-  const freshStale = stale.filter((s) => !shown.has(staleKey(s)));
-  if (fresh.length === 0 && freshStale.length === 0) return [];
-  const lines = [];
-  for (const { record, reasons } of fresh) lines.push(`  ${formatLine(record)}  (${reasons.join("; ")})`);
-  for (const { marker, record } of freshStale) {
-    const next = record.fm["superseded-by"];
-    const where = status(record) === "superseded" && next ? `superseded by ${next}` : status(record);
-    lines.push(`  stale marker ${marker.file}:${marker.line} names ${marker.slug} (${where}); migrate it while you're here`);
-  }
-  if (fresh.some(({ record }) => status(record) === "accepted")) {
-    lines.push("Follow the accepted records. If the change would contradict one, stop and ask; changing it means superseding it (chochin:maintaining-decisions skill).");
-  }
-  if (fresh.some(({ record }) => status(record) === "undecided")) {
-    lines.push("An undecided record is an open question. A change that builds one of its options settles it, even when the request names only the outcome: stop before writing code and ask. Deciding it is chochin resolve (chochin:maintaining-decisions skill).");
-  }
-  fresh.forEach(({ record }) => shown.add(seen(root, record.slug)));
-  freshStale.forEach((s) => shown.add(staleKey(s)));
-  state.shown = [...shown];
-  return lines;
-}
-
-// src/hooks/rules.mjs
-var RULES_DIR = ".claude/rules";
-function scopedRules(root) {
-  let files;
-  try {
-    files = readdirSync3(join12(root, RULES_DIR), { recursive: true, encoding: "utf8" }).filter((f) => f.endsWith(".md")).map((f) => f.split(sep3).join("/"));
-  } catch {
-    return [];
-  }
-  const rules = [];
-  for (const file of files.sort()) {
-    const text = readFileSync9(join12(root, RULES_DIR, file), "utf8").replace(/\r\n/g, "\n");
-    const fm = /^---\n([\s\S]*?\n)?---[ \t]*(?:\n|$)/.exec(text);
-    if (!fm) continue;
-    const paths = (0, import_yaml5.parseDocument)(fm[1] ?? "").toJS()?.paths;
-    const globs = (Array.isArray(paths) ? paths : [paths]).filter((p) => typeof p === "string");
-    if (globs.length === 0) continue;
-    rules.push({ path: `${RULES_DIR}/${file}`, body: text.slice(fm[0].length).trim(), isMatch: (0, import_picomatch3.default)(globs, { dot: true }) });
-  }
-  return rules;
-}
-function ruleBriefing(root, rels, state, tell) {
-  const shown = new Set(state.shown);
-  const key = (rule) => seen(root, `rule:${rule.path}`);
-  const fresh = scopedRules(root).filter((rule) => !shown.has(key(rule)) && rels.some(rule.isMatch));
-  fresh.forEach((rule) => shown.add(key(rule)));
-  state.shown = [...shown];
-  return tell ? fresh.flatMap((rule) => [`--- ${rule.path}`, rule.body]) : [];
-}
-
-// src/hooks/post-read.mjs
-function filesIn(cwd, command) {
-  const words = command.split(/[\s;|&<>()'"`=,]+/).filter((word) => word.length > 0);
-  let base = cwd;
-  const files = [];
-  for (let i = 0; i < words.length; i++) {
-    if (words[i].startsWith("-")) continue;
-    const abs = resolve3(base, words[i]);
-    if (!existsSync11(abs)) continue;
-    if (words[i - 1] === "cd") {
-      if (statSync5(abs).isDirectory()) base = abs;
-    } else if (statSync5(abs).isFile()) {
-      files.push(abs);
-    }
-  }
-  return files;
-}
-function slugsInChochinCommands(cwd, command) {
-  const words = command.split(/[\s;|&<>()'"`=,]+/);
-  const at = words.findIndex((word) => /(^|\/)chochin(\.mjs)?$/.test(word));
-  if (at === -1) return null;
-  const args = words.slice(at + 1);
-  const root = args[0] === "-C" && args[1] ? findRoot(resolve3(cwd, args[1])) : findRoot(cwd);
-  return root ? { root, slugs: args.filter((word) => SLUG_RE.test(word)) } : null;
-}
-function postRead(input, opts = {}) {
-  const { cwd, tool_input: toolInput } = input;
-  if (!cwd || !toolInput) return "";
-  const files = input.tool_name === "Bash" ? filesIn(cwd, toolInput.command ?? "") : [toolInput.file_path ?? ""];
-  const byRoot = /* @__PURE__ */ new Map();
-  const allByRoot = /* @__PURE__ */ new Map();
-  const known = [];
-  const command = input.tool_name === "Bash" ? slugsInChochinCommands(cwd, toolInput.command ?? "") : null;
-  if (command) known.push(command);
-  for (const file of files.filter(Boolean)) {
-    const found = locate(cwd, file);
-    if (!found) continue;
-    allByRoot.set(found.root, [...allByRoot.get(found.root) ?? [], found.rel]);
-    const dir = recordDir(found.root);
-    const record = found.rel.startsWith(`${dir}/`) ? found.rel.slice(dir.length + 1).match(/^([^/]+)\.md$/) : null;
-    if (record) known.push({ root: found.root, slugs: [record[1]] });
-    else byRoot.set(found.root, [...byRoot.get(found.root) ?? [], found.rel]);
-  }
-  if (allByRoot.size === 0 && known.length === 0) return "";
-  const session = openSession(input, opts.stateDir);
-  known.forEach(({ root, slugs }) => noteKnown(session.state, root, slugs));
-  const lines = [...byRoot].flatMap(([root, rels]) => briefing(root, rels, session.state));
-  const rules = [...allByRoot].flatMap(([root, rels]) => ruleBriefing(root, rels, session.state, input.tool_name === "Bash"));
-  session.save();
-  const out = [];
-  if (lines.length > 0) out.push("Records that apply to what you just read (each is told once; chochin show <slug> prints one in full, chochin for <path> lists them again):", ...lines);
-  if (rules.length > 0) out.push("Rules that apply to what you just read (each is told once):", ...rules);
-  return out.join("\n");
-}
-function main() {
-  try {
-    const context = postRead(JSON.parse(readFileSync10(0, "utf8")));
-    if (context) {
-      process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName: "PostToolUse", additionalContext: context } }));
-    }
-  } catch {
-  }
-}
-
-// src/hooks/nudge.mjs
-import { existsSync as existsSync12, readFileSync as readFileSync11 } from "node:fs";
-import { homedir } from "node:os";
-import { join as join13, relative as relative4, isAbsolute as isAbsolute3 } from "node:path";
-function chochinInstalled(configDir, cwd) {
-  const path = join13(configDir, "plugins", "installed_plugins.json");
-  if (!existsSync12(path)) return false;
-  const plugins = JSON.parse(readFileSync11(path, "utf8")).plugins ?? {};
-  return Object.entries(plugins).some(
-    ([id, installs]) => id.startsWith("chochin@") && installs.some(({ projectPath }) => {
-      if (!projectPath) return true;
-      const rel = relative4(projectPath, cwd);
-      return !rel.startsWith("..") && !isAbsolute3(rel);
-    })
-  );
-}
-function nudge(configDir, cwd) {
-  if (chochinInstalled(configDir, cwd)) return "";
-  return `chochin: this session works in a repo that keeps its architecture decisions with chochin, but the chochin plugin isn't installed, so Claude isn't told about them. Install it once per machine: claude plugin marketplace add ${MARKETPLACE.repo} && claude plugin install ${PLUGIN}, then restart. ${INSTALL_HELP}`;
-}
-function main2() {
-  try {
-    const input = JSON.parse(readFileSync11(0, "utf8"));
-    const message = nudge(process.env.CLAUDE_CONFIG_DIR || join13(homedir(), ".claude"), input.cwd ?? process.cwd());
-    if (message) process.stdout.write(JSON.stringify({ systemMessage: message }));
-  } catch {
-  }
-}
-
-// src/hooks/pre-edit.mjs
-import { readFileSync as readFileSync12 } from "node:fs";
-function preEdit(input, opts = {}) {
-  const file = input.tool_input?.file_path;
-  const cwd = input.cwd;
-  if (!file || !cwd) return "";
-  const found = locate(cwd, file);
-  if (!found) return "";
-  const { root, rel } = found;
-  noteRoot(input, root, opts.stateDir);
-  const session = openSession(input, opts.stateDir);
-  const lines = briefing(root, [rel], session.state);
-  if (lines.length === 0) return "";
-  session.save();
-  return [
-    `Edit paused once: read the records that apply to ${rel} (chochin show <slug> prints one in full), then send the edit again, changed if it needs to be. These won't pause an edit again this session (chochin for <path> lists them).`,
-    ...lines
-  ].join("\n");
-}
-function main3() {
-  try {
-    const reason = preEdit(JSON.parse(readFileSync12(0, "utf8")));
-    if (reason) {
-      const output = { hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: reason };
-      process.stdout.write(JSON.stringify({ hookSpecificOutput: output }));
-    }
-  } catch {
-  }
-}
-
-// src/hooks/session-start.mjs
-import { appendFileSync, existsSync as existsSync13, readFileSync as readFileSync13, realpathSync as realpathSync3 } from "node:fs";
-import { join as join14, relative as relative5, sep as sep4 } from "node:path";
+// src/hooks/engine.mjs
+import { existsSync as existsSync11, realpathSync as realpathSync5 } from "node:fs";
+import { join as join13, relative as relative4, sep as sep4 } from "node:path";
 
 // src/usage.mjs
 var USAGE = `Usage: chochin [-C <dir>] <command>
@@ -10814,10 +10548,7 @@ var USAGE = `Usage: chochin [-C <dir>] <command>
   repos                                 the git repos up to two levels below, then the one holding this
                                         folder, numbered and marked "uses chochin" or "not set up"
   init [<dir>...]                       set up the git repo holding each <dir> (default: this one):
-                                        .chochin.yaml, tags.yaml, tools/chochin.mjs, and in .claude/settings.json
-                                        Bash(chochin:*) and the install nudge; never overwrites a file. Run in
-                                        a folder holding them, it also gives the folder those two settings
-  vendor                                replace tools/chochin.mjs with this version of chochin
+                                        .chochin.yaml and tags.yaml; never overwrites a file
 
   list [--tag t]... [--status s]        records, newest first (default status: accepted,undecided)
   search <text> [--tag t]... [--status s]
@@ -10851,170 +10582,1253 @@ var USAGE = `Usage: chochin [-C <dir>] <command>
   tags merge <from> <into>              retag records from <from> to <into>; renames if <into> is new
   tags remove <name>                    delete a tag no record uses
 
-  hook <name>                           run a Claude Code hook on the JSON input from stdin:
-                                        session-start, pre-edit, post-read, stop or nudge
+  hook <event> [--harness claude|agy]   run an agent lifecycle hook on the JSON input from stdin:
+                                        session-start, pre-edit, post-read, pre-invocation or stop
+                                        (default harness: claude)
 
 --status takes "all" or a comma list of accepted, undecided, superseded, deprecated.
 --tag matches records with any of the given tags. A search term that is a tag or one of its keywords
 (or a plural, -ed or -ing form of one) also finds that tag's records, counting like a Decision hit. search then names the
 terms that found no tag: add one to a tag once it led you to a record another way.`;
 var READ_COMMANDS = ["list", "search", "for", "show", "refs"];
-function readCommands() {
+function readCommands(cliCmd = "chochin") {
   const entries = [];
   for (const line of USAGE.split("\n")) {
     if (/^  \S/.test(line)) entries.push([line]);
     else if (/^ {3,}\S/.test(line) && entries.length > 0) entries[entries.length - 1].push(line);
     else if (line.trim() === "") entries.push([]);
   }
-  return entries.filter((e) => e.length > 0 && READ_COMMANDS.includes(e[0].trim().split(/\s+/)[0]) && !e[0].includes("--markdown")).flat();
+  return entries.filter((e) => e.length > 0 && READ_COMMANDS.includes(e[0].trim().split(/\s+/)[0]) && !e[0].includes("--markdown")).flatMap(([head, ...rest]) => [head.replace(/^  /, `  ${cliCmd} `), ...rest]);
 }
 
-// src/hooks/session-start.mjs
-function forgetShown(input, stateDir) {
-  if (input.source !== "compact") return;
-  const session = openSession(input, stateDir);
-  session.state.shown = [];
-  session.save();
+// src/hooks/rules.mjs
+var import_picomatch3 = __toESM(require_picomatch2(), 1);
+var import_yaml5 = __toESM(require_dist(), 1);
+import { createHash as createHash3 } from "node:crypto";
+import { readdirSync as readdirSync3, readFileSync as readFileSync9, realpathSync as realpathSync4 } from "node:fs";
+import { join as join12, sep as sep3 } from "node:path";
+
+// src/hooks/session.mjs
+import { createHash as createHash2 } from "node:crypto";
+import { existsSync as existsSync10, lstatSync, mkdirSync as mkdirSync3, readFileSync as readFileSync8, renameSync, rmSync, statSync as statSync5, writeFileSync as writeFileSync5 } from "node:fs";
+import { tmpdir } from "node:os";
+import { join as join11 } from "node:path";
+var LOCK_RETRY_MS = 5;
+var LOCK_TIMEOUT_MS = 250;
+var STALE_LOCK_MS = 5e3;
+var RENAME_RETRIES = 5;
+var RENAME_RETRY_MS = 5;
+var SLEEP_BUF = new Int32Array(new SharedArrayBuffer(4));
+function sleepMs(ms) {
+  Atomics.wait(SLEEP_BUF, 0, 0, ms);
 }
-function isRoot(path) {
-  if (!existsSync13(join14(path, CONFIG_FILE))) return false;
+function emptyState() {
+  return { shown: [], flagged: [], roots: [], pending: [] };
+}
+function normalizeState(raw) {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return emptyState();
+  const obj = (
+    /** @type {Record<string, unknown>} */
+    raw
+  );
+  return {
+    shown: Array.isArray(obj.shown) ? obj.shown.filter((x) => typeof x === "string") : [],
+    flagged: Array.isArray(obj.flagged) ? obj.flagged.filter((x) => typeof x === "string") : [],
+    roots: Array.isArray(obj.roots) ? obj.roots.filter((x) => typeof x === "string") : [],
+    pending: Array.isArray(obj.pending) ? obj.pending.filter((x) => x !== null && typeof x === "object" && typeof /** @type {any} */
+    x.key === "string") : [],
+    ...typeof obj.lastStopBlock === "string" ? { lastStopBlock: obj.lastStopBlock } : {}
+  };
+}
+function defaultStateDir() {
+  const uid = typeof process.getuid === "function" ? process.getuid() : null;
+  return join11(tmpdir(), `chochin-${uid ?? "user"}`);
+}
+function resolveStateDir(stateDir, create) {
+  const isDefault = stateDir === void 0;
+  const dir = isDefault ? defaultStateDir() : stateDir;
+  if (!existsSync10(dir)) {
+    if (!create) return null;
+    mkdirSync3(dir, { recursive: true, mode: 448 });
+  }
+  if (isDefault && typeof process.getuid === "function") {
+    const st = lstatSync(dir);
+    if (!st.isDirectory() || st.uid !== process.getuid()) {
+      throw new Error(`chochin: refusing to use unsafe state directory ${dir}`);
+    }
+  }
+  return dir;
+}
+function sessionFile(dir, scopeKey) {
+  const hash = createHash2("sha256").update(scopeKey).digest("hex").slice(0, 24);
+  return join11(dir, `chochin-session-${hash}.json`);
+}
+function acquireLock(lockDir) {
+  const deadline = Date.now() + LOCK_TIMEOUT_MS;
+  for (; ; ) {
+    try {
+      mkdirSync3(lockDir);
+      return;
+    } catch (e) {
+      const code = (
+        /** @type {NodeJS.ErrnoException} */
+        e.code
+      );
+      if (code !== "EEXIST") throw e;
+    }
+    try {
+      const st = statSync5(lockDir);
+      if (Date.now() - st.mtimeMs > STALE_LOCK_MS) {
+        const stale = `${lockDir}.stale.${process.pid}.${Date.now()}.${Math.random().toString(36).slice(2, 8)}`;
+        renameSync(lockDir, stale);
+        rmSync(stale, { recursive: true, force: true });
+        continue;
+      }
+    } catch {
+    }
+    if (Date.now() >= deadline) {
+      throw new Error(`chochin: timed out waiting for session lock ${lockDir}`);
+    }
+    sleepMs(LOCK_RETRY_MS);
+  }
+}
+function releaseLock(lockDir) {
+  try {
+    rmSync(lockDir, { recursive: true, force: true });
+  } catch {
+  }
+}
+function readStateFile(path) {
+  if (!existsSync10(path)) return emptyState();
+  try {
+    return normalizeState(JSON.parse(readFileSync8(path, "utf8")));
+  } catch {
+    return emptyState();
+  }
+}
+function writeStateAtomic(path, state) {
+  const tmp = `${path}.tmp.${process.pid}.${Date.now()}.${Math.random().toString(36).slice(2, 8)}`;
+  try {
+    writeFileSync5(tmp, JSON.stringify(state), { mode: 384 });
+    for (let attempt = 0; ; attempt++) {
+      try {
+        renameSync(tmp, path);
+        return;
+      } catch (e) {
+        const code = (
+          /** @type {NodeJS.ErrnoException} */
+          e.code
+        );
+        if ((code === "EPERM" || code === "EACCES") && attempt < RENAME_RETRIES) {
+          sleepMs(RENAME_RETRY_MS);
+          continue;
+        }
+        throw e;
+      }
+    }
+  } catch (e) {
+    try {
+      rmSync(tmp, { force: true });
+    } catch {
+    }
+    throw e;
+  }
+}
+function withSession(scopeKey, fn, stateDir) {
+  if (!scopeKey) return fn(emptyState());
+  const dir = resolveStateDir(stateDir, true);
+  if (!dir) return fn(emptyState());
+  const path = sessionFile(dir, scopeKey);
+  const lockDir = `${path}.lock`;
+  acquireLock(lockDir);
+  try {
+    const state = readStateFile(path);
+    const result = fn(state);
+    writeStateAtomic(path, state);
+    return result;
+  } finally {
+    releaseLock(lockDir);
+  }
+}
+function readSession(scopeKey, stateDir) {
+  if (!scopeKey) return emptyState();
+  const dir = resolveStateDir(stateDir, false);
+  if (!dir) return emptyState();
+  return readStateFile(sessionFile(dir, scopeKey));
+}
+function seen(root, key) {
+  return `${root}\0${key}`;
+}
+function noteKnown(state, root, slugs) {
+  if (slugs.length === 0) return;
+  state.shown = [.../* @__PURE__ */ new Set([...state.shown, ...slugs.map((slug) => seen(root, slug))])];
+}
+function clearAgentState(agentKey, stateDir) {
+  if (!agentKey) return;
+  withSession(
+    agentKey,
+    (state) => {
+      state.shown = [];
+      state.pending = [];
+    },
+    stateDir
+  );
+}
+
+// src/hooks/rules.mjs
+var CLAUDE_RULES_DIR = ".claude/rules";
+var AGENTS_RULES_DIR = ".agents/rules";
+function splitGlobs(raw) {
+  const parts = [];
+  let depth = 0;
+  let start = 0;
+  for (let i = 0; i < raw.length; i++) {
+    const ch = raw[i];
+    if (ch === "{") depth++;
+    else if (ch === "}" && depth > 0) depth--;
+    else if (ch === "," && depth === 0) {
+      parts.push(raw.slice(start, i));
+      start = i + 1;
+    }
+  }
+  parts.push(raw.slice(start));
+  return parts.map((s) => s.trim()).filter(Boolean);
+}
+function extractGlobs(dir, fm) {
+  if (dir === CLAUDE_RULES_DIR) {
+    const raw = fm.paths;
+    const list2 = Array.isArray(raw) ? raw : typeof raw === "string" ? [raw] : [];
+    return list2.filter((p) => typeof p === "string").map((p) => p.trim()).filter(Boolean);
+  }
+  if (dir === AGENTS_RULES_DIR) {
+    if (fm.trigger !== "glob") return [];
+    const raw = fm.globs;
+    if (typeof raw === "string") return splitGlobs(raw);
+    if (Array.isArray(raw)) {
+      return raw.filter((p) => typeof p === "string").flatMap((p) => splitGlobs(p));
+    }
+    return [];
+  }
+  return [];
+}
+function loadScopedRules(root) {
+  const rules = [];
+  for (const dir of [CLAUDE_RULES_DIR, AGENTS_RULES_DIR]) {
+    const baseDir = join12(root, dir);
+    let files;
+    try {
+      files = readdirSync3(baseDir, { recursive: true, encoding: "utf8" }).filter((f) => f.endsWith(".md")).map((f) => f.split(sep3).join("/")).sort();
+    } catch {
+      continue;
+    }
+    for (const file of files) {
+      try {
+        const abs = join12(baseDir, file);
+        const text = readFileSync9(abs, "utf8").replace(/\r\n/g, "\n");
+        const fmMatch = /^---\n([\s\S]*?\n)?---[ \t]*(?:\n|$)/.exec(text);
+        if (!fmMatch) continue;
+        const doc = (0, import_yaml5.parseDocument)(fmMatch[1] ?? "");
+        if (doc.errors.length > 0) continue;
+        const data = doc.toJS();
+        if (!data || typeof data !== "object" || Array.isArray(data)) continue;
+        const globs = extractGlobs(
+          dir,
+          /** @type {Record<string, unknown>} */
+          data
+        );
+        if (globs.length === 0) continue;
+        const body = text.slice(fmMatch[0].length).trim();
+        if (!body) continue;
+        const isMatch = (0, import_picomatch3.default)(globs, { dot: true });
+        const bodyHash = createHash3("sha256").update(body).digest("hex").slice(0, 16);
+        const realPath = realpathSync4.native(abs);
+        rules.push({
+          root,
+          dir,
+          path: `${dir}/${file}`,
+          realPath,
+          body,
+          bodyHash,
+          isMatch
+        });
+      } catch {
+      }
+    }
+  }
+  return rules;
+}
+function ruleKey(rule) {
+  return seen(rule.root, `rule:${rule.bodyHash}`);
+}
+function ruleRealpathKey(rule) {
+  return seen(rule.root, `rulepath:${rule.realPath}`);
+}
+function matchesRel(rule, root, rel) {
+  if (rule.isMatch(rel)) return true;
+  const posixAbs = join12(root, rel).split("\\").join("/");
+  return rule.isMatch(posixAbs);
+}
+function matchScopedRules(root, rels, opts = {}) {
+  if (rels.length === 0) return { items: [], silentShownKeys: [] };
+  const seenSet = new Set(opts.shown ?? []);
+  const nativeDirs = new Set(opts.nativeRuleDirs ?? []);
+  const matching = loadScopedRules(root).filter((rule) => rels.some((rel) => matchesRel(rule, root, rel)));
+  const silentShownKeys = [];
+  for (const rule of matching) {
+    if (!nativeDirs.has(rule.dir)) continue;
+    const bk = ruleKey(rule);
+    const pk = ruleRealpathKey(rule);
+    if (!seenSet.has(bk)) {
+      seenSet.add(bk);
+      silentShownKeys.push(bk);
+    }
+    if (!seenSet.has(pk)) {
+      seenSet.add(pk);
+      silentShownKeys.push(pk);
+    }
+  }
+  const items = [];
+  for (const rule of matching) {
+    if (nativeDirs.has(rule.dir)) continue;
+    const bk = ruleKey(rule);
+    const pk = ruleRealpathKey(rule);
+    if (seenSet.has(bk) || seenSet.has(pk)) continue;
+    seenSet.add(bk);
+    seenSet.add(pk);
+    items.push({
+      key: bk,
+      kind: "rule",
+      root,
+      file: rule.path,
+      body: rule.body,
+      realpathKey: pk
+    });
+  }
+  return { items, silentShownKeys };
+}
+
+// src/hooks/shell.mjs
+import { statSync as statSync6 } from "node:fs";
+import { resolve as resolve3 } from "node:path";
+var SLUG_SUBCOMMANDS = /* @__PURE__ */ new Set(["show", "set", "resolve", "supersede", "deprecate", "refs", "new"]);
+var VALUE_FLAGS = /* @__PURE__ */ new Set(["-C", "--status", "--supersedes", "--tags", "--scope", "--exemplar", "--reason"]);
+var NODE_RUNNERS = /* @__PURE__ */ new Set(["node", "node.exe"]);
+var PKG_RUNNERS = /* @__PURE__ */ new Set(["npx", "npx.cmd", "pnpm", "pnpm.cmd", "yarn", "yarn.cmd", "bunx", "bunx.exe"]);
+var PKG_RUNNER_SUBCMDS = /* @__PURE__ */ new Set(["exec", "dlx"]);
+var DOUBLE_QUOTE_ESCAPES = /* @__PURE__ */ new Set(['"', "\\", "$", "`", "\n"]);
+var UNQUOTED_ESCAPES = /* @__PURE__ */ new Set([" ", "	", "\n", "\r", ";", "|", "&", "(", ")", "'", '"', "<", ">", "$", "`"]);
+function tokenizeShell(command) {
+  const nodes = [];
+  let tokens = [];
+  let redirectOutIndices = /* @__PURE__ */ new Set();
+  let current = "";
+  let hasToken = false;
+  let nextIsRedirectOut = false;
+  let quote = null;
+  const flushToken = () => {
+    if (!hasToken) return;
+    if (nextIsRedirectOut) {
+      redirectOutIndices.add(tokens.length);
+      nextIsRedirectOut = false;
+    }
+    tokens.push(current);
+    current = "";
+    hasToken = false;
+  };
+  const flushSegment = () => {
+    flushToken();
+    nextIsRedirectOut = false;
+    if (tokens.length > 0) {
+      nodes.push({ type: "segment", tokens, redirectOutIndices });
+      tokens = [];
+      redirectOutIndices = /* @__PURE__ */ new Set();
+    }
+  };
+  for (let i = 0; i < command.length; i++) {
+    const ch = command[i];
+    const next = command[i + 1];
+    if (quote === "'") {
+      if (ch === "'") quote = null;
+      else current += ch;
+      continue;
+    }
+    if (quote === '"') {
+      if (ch === '"') {
+        quote = null;
+      } else if (ch === "\\" && next !== void 0 && DOUBLE_QUOTE_ESCAPES.has(next)) {
+        if (next !== "\n") current += next;
+        i++;
+      } else {
+        current += ch;
+      }
+      continue;
+    }
+    if (ch === "'" || ch === '"') {
+      quote = ch;
+      hasToken = true;
+      continue;
+    }
+    if (ch === "\\" && next !== void 0 && UNQUOTED_ESCAPES.has(next)) {
+      if (next !== "\n") {
+        current += next;
+        hasToken = true;
+      }
+      i++;
+      continue;
+    }
+    if (ch === " " || ch === "	" || ch === "\r") {
+      flushToken();
+      continue;
+    }
+    if (ch === "\n" || ch === ";") {
+      flushSegment();
+      continue;
+    }
+    if (ch === "|") {
+      flushSegment();
+      if (next === "|") i++;
+      continue;
+    }
+    if (ch === "&") {
+      if (next === "&") {
+        flushSegment();
+        i++;
+        continue;
+      }
+      if (next === ">") {
+        flushToken();
+        nextIsRedirectOut = true;
+        i++;
+        if (command[i + 1] === ">") i++;
+        continue;
+      }
+      flushSegment();
+      continue;
+    }
+    if (ch === "(") {
+      flushSegment();
+      nodes.push({ type: "push" });
+      continue;
+    }
+    if (ch === ")") {
+      flushSegment();
+      nodes.push({ type: "pop" });
+      continue;
+    }
+    if (ch === ">" || ch === "<") {
+      if (hasToken && /^\d+$/.test(current)) {
+        current = "";
+        hasToken = false;
+      } else {
+        flushToken();
+      }
+      if (ch === ">") {
+        if (next === ">" || next === "&") {
+          i++;
+          if (next === "&") {
+            while (i + 1 < command.length && /\d/.test(command[i + 1])) i++;
+          } else {
+            nextIsRedirectOut = true;
+          }
+        } else {
+          nextIsRedirectOut = true;
+        }
+      } else {
+        if (next === "<") i++;
+        nextIsRedirectOut = false;
+      }
+      continue;
+    }
+    current += ch;
+    hasToken = true;
+  }
+  flushSegment();
+  return nodes;
+}
+function tokenBaseLower(token) {
+  const normalized = token.split("\\").join("/");
+  const slash = normalized.lastIndexOf("/");
+  return (slash >= 0 ? normalized.slice(slash + 1) : normalized).toLowerCase();
+}
+function isChochinExecutable(token) {
+  return /^chochin(\.(mjs|cjs|js|cmd|bat|exe))?$/.test(tokenBaseLower(token));
+}
+function commandStartIndex(tokens) {
+  let i = 0;
+  while (i < tokens.length && /^[A-Za-z_][A-Za-z0-9_]*=/.test(tokens[i])) i++;
+  return i;
+}
+function chochinArgStart(tokens, start) {
+  if (start >= tokens.length) return -1;
+  const cmd = tokens[start];
+  if (isChochinExecutable(cmd)) return start + 1;
+  const base = tokenBaseLower(cmd);
+  if (NODE_RUNNERS.has(base)) {
+    let i = start + 1;
+    while (i < tokens.length && tokens[i].startsWith("-")) {
+      if (["-r", "--require", "-e", "--eval", "-p", "--print", "--import", "--loader", "--conditions", "-C"].includes(tokens[i])) {
+        i += 2;
+      } else {
+        i++;
+      }
+    }
+    if (i < tokens.length && isChochinExecutable(tokens[i])) return i + 1;
+    return -1;
+  }
+  if (PKG_RUNNERS.has(base)) {
+    let i = start + 1;
+    while (i < tokens.length) {
+      const tok = tokens[i];
+      if (tok === "--") {
+        i++;
+        break;
+      }
+      if (tok.startsWith("-")) {
+        if (["-p", "--package", "-c", "--call"].includes(tok)) i += 2;
+        else i++;
+        continue;
+      }
+      if (PKG_RUNNER_SUBCMDS.has(tok.toLowerCase())) {
+        i++;
+        continue;
+      }
+      break;
+    }
+    if (i < tokens.length && isChochinExecutable(tokens[i])) return i + 1;
+    return -1;
+  }
+  return -1;
+}
+function extractChochinSlugs(args, base) {
+  let targetDir = base;
+  let i = 0;
+  while (i < args.length) {
+    const tok = args[i];
+    if (tok === "-C" && i + 1 < args.length) {
+      targetDir = resolve3(targetDir, args[i + 1]);
+      i += 2;
+      continue;
+    }
+    if (tok.startsWith("-")) {
+      i++;
+      continue;
+    }
+    break;
+  }
+  const subcmd = args[i];
+  if (!subcmd || !SLUG_SUBCOMMANDS.has(subcmd)) return { targetDir, slugs: [] };
+  i++;
+  const slugs = [];
+  let afterDoubleDash = false;
+  for (; i < args.length; i++) {
+    const tok = args[i];
+    if (!afterDoubleDash) {
+      if (tok === "--") {
+        afterDoubleDash = true;
+        continue;
+      }
+      if (tok === "-C" && i + 1 < args.length) {
+        targetDir = resolve3(targetDir, args[i + 1]);
+        i++;
+        continue;
+      }
+      if (VALUE_FLAGS.has(tok)) {
+        i++;
+        continue;
+      }
+      if (tok.startsWith("-")) continue;
+    }
+    if (SLUG_RE.test(tok)) slugs.push(tok);
+  }
+  return { targetDir, slugs };
+}
+function parseShellCommand(command, cwd, opts = {}) {
+  const findRoot2 = opts.findRoot ?? findRoot;
+  const files = [];
+  const seenFiles = /* @__PURE__ */ new Set();
+  const slugsByRoot = /* @__PURE__ */ new Map();
+  let base = cwd;
+  const baseStack = [];
+  for (const node of tokenizeShell(command)) {
+    if (node.type === "push") {
+      baseStack.push(base);
+      continue;
+    }
+    if (node.type === "pop") {
+      if (baseStack.length > 0) base = /** @type {string} */
+      baseStack.pop();
+      continue;
+    }
+    const { tokens, redirectOutIndices } = node;
+    const start = commandStartIndex(tokens);
+    if (start >= tokens.length) continue;
+    const cmd = tokens[start];
+    if (cmd === "cd") {
+      let target = null;
+      for (let i = start + 1; i < tokens.length; i++) {
+        const tok = tokens[i];
+        if (tok === "--") {
+          target = tokens[i + 1] ?? null;
+          break;
+        }
+        if (tok === "-") {
+          target = null;
+          break;
+        }
+        if (tok.startsWith("-")) continue;
+        target = tok;
+        break;
+      }
+      if (target && !target.startsWith("~")) {
+        const abs = resolve3(base, target);
+        try {
+          if (statSync6(abs).isDirectory()) base = abs;
+        } catch {
+        }
+      }
+      continue;
+    }
+    const argStart = chochinArgStart(tokens, start);
+    if (argStart !== -1) {
+      const { targetDir, slugs } = extractChochinSlugs(tokens.slice(argStart), base);
+      if (slugs.length > 0) {
+        const root = findRoot2(targetDir);
+        if (root) {
+          const set = slugsByRoot.get(root) ?? /* @__PURE__ */ new Set();
+          slugs.forEach((s) => set.add(s));
+          slugsByRoot.set(root, set);
+        }
+      }
+      continue;
+    }
+    for (let i = start + 1; i < tokens.length; i++) {
+      if (redirectOutIndices.has(i)) continue;
+      const tok = tokens[i];
+      if (!tok || tok.startsWith("-") || isChochinExecutable(tok)) continue;
+      const abs = resolve3(base, tok);
+      try {
+        if (statSync6(abs).isFile() && !seenFiles.has(abs)) {
+          seenFiles.add(abs);
+          files.push(abs);
+        }
+      } catch {
+      }
+    }
+  }
+  const knownSlugsByRoot = /* @__PURE__ */ new Map();
+  for (const [root, set] of slugsByRoot) knownSlugsByRoot.set(root, [...set]);
+  return { files, knownSlugsByRoot };
+}
+
+// src/hooks/engine.mjs
+function isChochinRoot(path) {
+  if (!existsSync11(join13(path, CONFIG_FILE))) return false;
   const root = findRoot(path);
-  return root !== null && relative5(realpathSync3.native(path), root) === "";
+  return root !== null && relative4(realpathSync5.native(path), root) === "";
 }
-function openQuestions(root) {
-  return loadRecords(root).filter((r) => status(r) === "undecided").length;
+function canonicalDirs(dirs) {
+  const out = [];
+  const seenDirs = /* @__PURE__ */ new Set();
+  for (const dir of dirs) {
+    if (!dir) continue;
+    try {
+      const real = realpathSync5.native(dir);
+      if (!seenDirs.has(real)) {
+        seenDirs.add(real);
+        out.push(real);
+      }
+    } catch {
+    }
+  }
+  return out;
 }
-function reposAt(cwd) {
-  const root = findRoot(cwd);
-  const below = reposUnder(cwd, 2, isRoot).map((path) => ({ root: realpathSync3.native(path), label: relative5(cwd, path).split(sep4).join("/") }));
-  return root ? [{ root, label: null }, ...below] : below;
+function locateRepos(workspaceDirs) {
+  const dirs = canonicalDirs(workspaceDirs);
+  const found = [];
+  const seenRoots = /* @__PURE__ */ new Set();
+  for (const dir of dirs) {
+    const root = findRoot(dir);
+    if (root && !seenRoots.has(root)) {
+      seenRoots.add(root);
+      found.push({ root, label: null, isHome: true });
+    }
+    const below = reposUnder(dir, 2, isChochinRoot).sort();
+    for (const path of below) {
+      const subRoot = realpathSync5.native(path);
+      if (seenRoots.has(subRoot)) continue;
+      seenRoots.add(subRoot);
+      const rel = relative4(dir, path).split(sep4).join("/");
+      found.push({ root: subRoot, label: dirs.length > 1 ? subRoot : rel, isHome: false });
+    }
+  }
+  const homeCount = found.filter((r) => r.isHome).length;
+  return found.map(({ root, label, isHome }) => ({
+    root,
+    label: isHome ? homeCount > 1 ? root : null : label
+  }));
 }
-function sessionLine(repos) {
-  if (repos.length === 0) return "";
-  const listed = (labelled) => labelled.map(({ root, label }) => `  ${label}: records in ${readConfig(root).config.records}/, ${openQuestions(root)} open question(s)`);
-  const inOne = "Before introducing a mechanism in one (a helper, abstraction, cache, retry, pattern or new seam), run `chochin -C <repo> search <what it does>`: an accepted record means use what it names. Undecided records are open questions (`chochin -C <repo> list --status undecided`); never treat one as settled in code. Recording, superseding, resolving or deprecating one goes through the chochin:maintaining-decisions skill.";
+function computeBriefingItems(root, rels, shownSet, opts = {}) {
+  const { includeRules = true, nativeRuleDirs = [], isShell = false } = opts;
+  const items = [];
+  const silentShownKeys = [];
+  if (rels.length > 0) {
+    const { applicable, stale } = applicableTo(root, loadRecords(root), rels);
+    for (const { record, reasons } of applicable) {
+      const key = seen(root, record.slug);
+      if (shownSet.has(key)) continue;
+      items.push({
+        key,
+        kind: "adr",
+        root,
+        line: `  ${formatLine(record)}  (${record.file}; ${reasons.join("; ")})`,
+        status: status(record),
+        file: record.file
+      });
+    }
+    for (const { marker, record } of stale) {
+      const key = seen(root, `stale:${marker.file}:${marker.slug}`);
+      if (shownSet.has(key)) continue;
+      const next = record.fm["superseded-by"];
+      const where = status(record) === "superseded" && next ? `superseded by ${next}` : status(record);
+      items.push({
+        key,
+        kind: "stale",
+        root,
+        line: `  stale marker ${marker.file}:${marker.line} names ${marker.slug} (${where}); migrate it while you're here`
+      });
+    }
+    if (includeRules) {
+      const matched = matchScopedRules(root, rels, {
+        shown: shownSet,
+        nativeRuleDirs: isShell ? [] : nativeRuleDirs
+      });
+      items.push(...matched.items);
+      silentShownKeys.push(...matched.silentShownKeys);
+    }
+  }
+  return { items, silentShownKeys };
+}
+function renderItems(items, ctx, opts = {}) {
+  const adrItems = items.filter((i) => i.kind === "adr");
+  const staleItems = items.filter((i) => i.kind === "stale");
+  const ruleItems = items.filter((i) => i.kind === "rule");
+  if (adrItems.length === 0 && staleItems.length === 0 && ruleItems.length === 0) return null;
+  const out = [];
+  if (adrItems.length > 0 || staleItems.length > 0) {
+    if (opts.mode === "edit") {
+      out.push(
+        `Edit paused once: read the records that apply to ${opts.rel || "this file"} (full record: read the file path shown or run \`${ctx.cliCmd} show <slug>\`), then send the edit again, changed if it needs to be. These won't pause an edit again this session (\`${ctx.cliCmd} for <path>\` lists them).`
+      );
+    } else {
+      out.push(
+        `Records that apply to what you just read (each is told once; full record: read the file path shown or run \`${ctx.cliCmd} show <slug>\`; \`${ctx.cliCmd} for <path>\` lists them again):`
+      );
+    }
+    for (const item of adrItems) if (item.line) out.push(item.line);
+    for (const item of staleItems) if (item.line) out.push(item.line);
+    if (adrItems.some((i) => i.status === "accepted")) {
+      out.push(
+        `Follow the accepted records. If the change would contradict one, stop and ask; changing it means superseding it (${ctx.skillName} skill).`
+      );
+    }
+    if (adrItems.some((i) => i.status === "undecided")) {
+      out.push(
+        `An undecided record is an open question. A change that builds one of its options settles it, even when the request names only the outcome: stop before writing code and ask. Deciding it is \`${ctx.cliCmd} resolve\` (${ctx.skillName} skill).`
+      );
+    }
+  }
+  if (ruleItems.length > 0) {
+    out.push("Rules that apply to what you just read (each is told once):");
+    for (const item of ruleItems) {
+      out.push(`--- ${item.file ?? ""}`, item.body ?? "");
+    }
+  }
+  return out.join("\n");
+}
+function enqueue(state, items, silentShownKeys = []) {
+  const shown = new Set(state.shown);
+  for (const key of silentShownKeys) shown.add(key);
+  state.shown = [...shown];
+  const queuedKeys = /* @__PURE__ */ new Set();
+  for (const existing of state.pending) {
+    queuedKeys.add(existing.key);
+    if (existing.realpathKey) queuedKeys.add(existing.realpathKey);
+  }
+  for (const item of items) {
+    if (shown.has(item.key) || item.realpathKey && shown.has(item.realpathKey)) continue;
+    if (queuedKeys.has(item.key) || item.realpathKey && queuedKeys.has(item.realpathKey)) continue;
+    state.pending.push(item);
+    queuedKeys.add(item.key);
+    if (item.realpathKey) queuedKeys.add(item.realpathKey);
+  }
+}
+function flush(state, ctx) {
+  if (state.pending.length === 0) return null;
+  const shown = new Set(state.shown);
+  const surviving = [];
+  for (const item of state.pending) {
+    if (shown.has(item.key) || item.realpathKey && shown.has(item.realpathKey)) continue;
+    shown.add(item.key);
+    if (item.realpathKey) shown.add(item.realpathKey);
+    surviving.push(item);
+  }
+  state.shown = [...shown];
+  state.pending = [];
+  return surviving.length > 0 ? renderItems(surviving, ctx) : null;
+}
+function onSessionStart({ scope, workspaceDirs, isCompact = false }, ctx) {
+  if (isCompact) clearAgentState(scope.agentKey, ctx.stateDir);
+  const repos = locateRepos(workspaceDirs);
+  if (repos.length === 0) return null;
+  const listed = (labelled) => labelled.map(({ root, label }) => `  ${label}: records in ${readConfig(root).config.records}/`);
+  const inOne = `Before introducing a mechanism in one (a helper, abstraction, cache, retry, pattern or new seam), run \`${ctx.cliCmd} -C <repo> search <what it does>\`: an accepted record means use what it names. Undecided records are open questions (\`${ctx.cliCmd} -C <repo> list --status undecided\`); never treat one as settled in code. Recording, superseding, resolving or deprecating one goes through the ${ctx.skillName} skill.`;
   if (repos[0].label === null) {
     const { root } = repos[0];
     const below = repos.slice(1);
     return [
-      `This repo keeps its architecture decisions as records in ${readConfig(root).config.records}/ (chochin). Before introducing a mechanism (a helper, abstraction, cache, retry, pattern or new seam), run \`chochin search <what it does>\`: an accepted record means use what it names.`,
-      `Undecided records are open questions (${openQuestions(root)} now: \`chochin list --status undecided\`); never treat one as settled in code. Recording, superseding, resolving or deprecating one goes through the chochin:maintaining-decisions skill.`,
+      `This repo keeps its architecture decisions as records in ${readConfig(root).config.records}/ (chochin). Applicable records and path-scoped rules are briefed automatically as you read or edit files. Before introducing a mechanism (a helper, abstraction, cache, retry, pattern or new seam), run \`${ctx.cliCmd} search <what it does>\`: an accepted record means use what it names.`,
+      `Undecided records are open questions (\`${ctx.cliCmd} list --status undecided\`); never treat one as settled in code. Recording, superseding, resolving or deprecating one goes through the ${ctx.skillName} skill.`,
       ...below.length === 0 ? [] : ["The repos below it keep their own records, for their own files (chochin):", ...listed(below), inOne],
-      "Commands that read the records (`chochin help` lists every command):",
-      ...readCommands()
+      `Commands that read the records (\`${ctx.cliCmd} help\` lists every command):`,
+      ...readCommands(ctx.cliCmd)
     ].join("\n");
   }
   return [
-    "These repos keep their architecture decisions as records (chochin):",
+    "These repos keep their architecture decisions as records (chochin). Applicable records and path-scoped rules are briefed automatically as you read or edit files:",
     ...listed(repos),
     inOne,
-    "Commands that read the records, run as `chochin -C <repo> <command>` (`chochin help` lists every command):",
-    ...readCommands()
+    `Commands that read the records, run as \`${ctx.cliCmd} -C <repo> <command>\` (\`${ctx.cliCmd} help\` lists every command):`,
+    ...readCommands(`${ctx.cliCmd} -C <repo>`)
   ].join("\n");
 }
-function semver(version) {
-  const m = /^(\d+)\.(\d+)\.(\d+)$/.exec(version);
-  return m ? m.slice(1).map(Number) : null;
-}
-function versionWarning(repos, running) {
-  if (!running) return "";
-  const notes = [];
-  for (const { root, label } of repos) {
-    const path = join14(root, VENDORED);
-    const vendored = existsSync13(path) ? bundleVersion(path) : null;
-    if (!vendored || vendored === running) continue;
-    const [a, b] = [semver(running), semver(vendored)];
-    const newer = a && b ? a[0] - b[0] || a[1] - b[1] || a[2] - b[2] : 0;
-    const fix = newer > 0 ? "ask Claude to run chochin vendor, in a pull request of its own" : newer < 0 ? `update the plugin: claude plugin marketplace update ${MARKETPLACE.name} && claude plugin update ${PLUGIN} --scope user, then restart` : "bring them to the same version";
-    notes.push(`chochin: the plugin is ${running} but ${label ?? "this repo"}'s ${VENDORED}, which CI runs, is ${vendored}; ${fix}.`);
+function onPostRead({ scope, files = [], shellCommand, cwd }, ctx) {
+  const baseCwd = cwd || process.cwd();
+  const allFiles = [...files];
+  const knownByRoot = /* @__PURE__ */ new Map();
+  const isShell = typeof shellCommand === "string" && shellCommand.length > 0;
+  if (isShell) {
+    const parsed = parseShellCommand(shellCommand, baseCwd);
+    allFiles.push(...parsed.files);
+    for (const [root, slugs] of parsed.knownSlugsByRoot) {
+      const set = knownByRoot.get(root) ?? /* @__PURE__ */ new Set();
+      slugs.forEach((s) => set.add(s));
+      knownByRoot.set(root, set);
+    }
   }
-  return notes.join("\n");
-}
-function defineCommand(env) {
-  const { CLAUDE_PLUGIN_ROOT: root, CLAUDE_ENV_FILE: file } = env;
-  if (!root || !file) return;
-  const launcher = `${root.split("\\").join("/")}/scripts/chochin`;
-  const line = `chochin() { '${launcher.replaceAll("'", "'\\''")}' "$@"; }
-`;
-  const current = existsSync13(file) ? readFileSync13(file, "utf8") : "";
-  if (!current.includes(line)) appendFileSync(file, line);
-}
-function main4() {
-  try {
-    defineCommand(process.env);
-  } catch {
+  const byRoot = /* @__PURE__ */ new Map();
+  const allByRoot = /* @__PURE__ */ new Map();
+  for (const file of allFiles.filter(Boolean)) {
+    const found = locate(baseCwd, file);
+    if (!found) continue;
+    const allRels = allByRoot.get(found.root) ?? [];
+    if (!allRels.includes(found.rel)) allRels.push(found.rel);
+    allByRoot.set(found.root, allRels);
+    const dir = recordDir(found.root);
+    const recordMatch = found.rel.startsWith(`${dir}/`) ? found.rel.slice(dir.length + 1).match(/^([^/]+)\.md$/) : null;
+    if (recordMatch) {
+      const set = knownByRoot.get(found.root) ?? /* @__PURE__ */ new Set();
+      set.add(recordMatch[1]);
+      knownByRoot.set(found.root, set);
+    } else {
+      const rels = byRoot.get(found.root) ?? [];
+      if (!rels.includes(found.rel)) rels.push(found.rel);
+      byRoot.set(found.root, rels);
+    }
   }
-  try {
-    const input = JSON.parse(readFileSync13(0, "utf8"));
-    forgetShown(input);
-    const repos = input.cwd ? reposAt(input.cwd) : [];
-    const context = sessionLine(repos);
-    const warning = versionWarning(repos, bundleVersion(bundlePath()));
-    const output = {};
-    if (context) output.hookSpecificOutput = { hookEventName: "SessionStart", additionalContext: context };
-    if (warning) output.systemMessage = warning;
-    if (context || warning) process.stdout.write(JSON.stringify(output));
-  } catch {
+  if (allByRoot.size === 0 && knownByRoot.size === 0) return null;
+  const snapshot = readSession(scope.agentKey, ctx.stateDir);
+  const shownSet = new Set(snapshot.shown);
+  for (const [root, slugs] of knownByRoot) {
+    for (const slug of slugs) shownSet.add(seen(root, slug));
   }
+  const computedItems = [];
+  const silentShownKeys = [];
+  for (const [root, allRels] of allByRoot) {
+    const adrRels = byRoot.get(root) ?? [];
+    if (adrRels.length > 0) {
+      const { items } = computeBriefingItems(root, adrRels, shownSet, { includeRules: false });
+      computedItems.push(...items);
+    }
+    const rules = matchScopedRules(root, allRels, {
+      shown: shownSet,
+      nativeRuleDirs: isShell ? [] : ctx.nativeRuleDirs
+    });
+    computedItems.push(...rules.items);
+    silentShownKeys.push(...rules.silentShownKeys);
+  }
+  if (computedItems.length === 0 && silentShownKeys.length === 0 && knownByRoot.size === 0) return null;
+  return withSession(
+    scope.agentKey,
+    (state) => {
+      for (const [root, slugs] of knownByRoot) noteKnown(state, root, [...slugs]);
+      enqueue(state, computedItems, silentShownKeys);
+      return ctx.delivery === "inline" ? flush(state, ctx) : null;
+    },
+    ctx.stateDir
+  );
 }
-
-// src/hooks/stop.mjs
-import { existsSync as existsSync14, readFileSync as readFileSync14 } from "node:fs";
-import { join as join15 } from "node:path";
-function stop(input, options = {}) {
-  const pass = { block: false, reason: "" };
-  if (input.stop_hook_active || !input.cwd) return pass;
-  const home = findRoot(input.cwd);
-  const edited = openSession({ session_id: input.session_id }, options.stateDir).state.roots;
-  const roots = [.../* @__PURE__ */ new Set([home, ...edited])].filter((root) => root !== null && existsSync14(join15(root, CONFIG_FILE)));
-  const session = openSession(input, options.stateDir);
-  const lines = roots.flatMap((root) => check(root, root === home ? "" : ` in ${root}`, session.state));
-  if (lines.length === 0) return pass;
-  session.save();
-  return { block: true, reason: lines.join("\n") };
-}
-function check(root, where, state) {
-  if (git(["status", "--porcelain"], root).trim() === "") return [];
-  const lines = [];
-  const { errors } = lint(root);
-  if (errors.length > 0) {
-    lines.push(
-      `chochin lint found ${errors.length} error(s)${where}. Fix them before finishing; broken scope or exemplars are fixed with chochin set, never by hand (chochin:maintaining-decisions skill):`,
-      ...errors.map((f) => `  ${f.where}: ${f.message}`)
+function onPreEdit({ scope, files, cwd }, ctx) {
+  const baseCwd = cwd || process.cwd();
+  const byRoot = /* @__PURE__ */ new Map();
+  for (const file of files.filter(Boolean)) {
+    const found = locate(baseCwd, file);
+    if (!found) continue;
+    const rels = byRoot.get(found.root) ?? [];
+    if (!rels.includes(found.rel)) rels.push(found.rel);
+    byRoot.set(found.root, rels);
+  }
+  if (byRoot.size === 0) return { deny: false, reason: "" };
+  const snapshot = readSession(scope.agentKey, ctx.stateDir);
+  const shownSet = new Set(snapshot.shown);
+  const computedItems = [];
+  for (const [root, rels] of byRoot) {
+    const { items } = computeBriefingItems(root, rels, shownSet, { includeRules: false });
+    computedItems.push(...items);
+  }
+  const editedRoots = [...byRoot.keys()];
+  const noteRoots = (state) => {
+    for (const root of editedRoots) {
+      if (!state.roots.includes(root)) state.roots.push(root);
+    }
+  };
+  const claimFresh = (state) => {
+    if (computedItems.length === 0) return [];
+    const liveShown = new Set(state.shown);
+    const claimed = [];
+    for (const item of computedItems) {
+      if (liveShown.has(item.key)) continue;
+      liveShown.add(item.key);
+      claimed.push(item);
+    }
+    if (claimed.length > 0) state.shown = [...liveShown];
+    return claimed;
+  };
+  let surviving = [];
+  if (scope.agentKey === scope.sessionKey) {
+    surviving = withSession(
+      scope.agentKey,
+      (state) => {
+        noteRoots(state);
+        return claimFresh(state);
+      },
+      ctx.stateDir
     );
+  } else {
+    withSession(scope.sessionKey, noteRoots, ctx.stateDir);
+    if (computedItems.length > 0) {
+      surviving = withSession(scope.agentKey, claimFresh, ctx.stateDir);
+    }
   }
-  const config2 = readConfig(root);
-  const comments = config2.errors.length > 0 ? null : config2.config.comments;
-  if (!comments) return lines;
-  const flagged = new Set(state.flagged);
-  const fresh = newComments(root, comments.near).filter((b) => !flagged.has(seen(root, blockKey(b))));
-  if (fresh.length > 0) {
-    const rule = comments.rule ? `the comment rule in ${comments.rule}` : "the repo's comment rule";
-    lines.push(
-      `${fresh.length} comment(s) longer than ${comments.maxLines} lines in or near your changes${where}. Classify each one by ${rule} before finishing (chochin:maintaining-decisions flow 7, Long comment):`,
-      ...fresh.map((b) => `  ${formatBlock(b)}`)
-    );
-    state.flagged = [...flagged, ...fresh.map((b) => seen(root, blockKey(b)))];
-  }
-  return lines;
+  if (surviving.length === 0) return { deny: false, reason: "" };
+  const relLabel = [...byRoot.values()].flat().join(", ");
+  const reason = renderItems(surviving, ctx, { mode: "edit", rel: relLabel }) ?? "";
+  return reason ? { deny: true, reason } : { deny: false, reason: "" };
 }
-function newComments(root, near) {
+function onPreInvocation({ scope }, ctx) {
+  return withSession(scope.agentKey, (state) => flush(state, ctx), ctx.stateDir);
+}
+function safeChangedComments(root, near) {
   try {
     return changedComments(root, "HEAD", near);
   } catch {
     return [];
   }
 }
-function main5() {
+function onStop({ scope, workspaceDirs, alreadyContinuing = false }, ctx) {
+  const pass = { block: false, reason: "" };
+  if (alreadyContinuing) return pass;
+  const snapshot = readSession(scope.sessionKey, ctx.stateDir);
+  const homeRoots = canonicalDirs(workspaceDirs).map((dir) => findRoot(dir)).filter((r) => r !== null);
+  const homeSet = new Set(homeRoots);
+  const roots = [.../* @__PURE__ */ new Set([...homeRoots, ...snapshot.roots])].filter(
+    (root) => typeof root === "string" && existsSync11(join13(root, CONFIG_FILE))
+  );
+  if (roots.length === 0) return pass;
+  const snapshotFlagged = new Set(snapshot.flagged);
+  const checks = [];
+  for (const root of roots) {
+    if (git(["status", "--porcelain"], root).trim() === "") continue;
+    const where = homeSet.has(root) && homeRoots.length === 1 ? "" : ` in ${root}`;
+    const { errors: lintErrors } = lint(root);
+    const cfg = readConfig(root);
+    const commentsConfig = cfg.errors.length > 0 ? null : cfg.config.comments;
+    const candidateComments = commentsConfig ? safeChangedComments(root, commentsConfig.near).filter((b) => !snapshotFlagged.has(seen(root, blockKey(b)))) : [];
+    checks.push({ root, where, lintErrors, commentsConfig, candidateComments });
+  }
+  const freshCommentsByRoot = /* @__PURE__ */ new Map();
+  if (checks.some((c) => c.candidateComments.length > 0)) {
+    withSession(
+      scope.sessionKey,
+      (state) => {
+        const liveFlagged = new Set(state.flagged);
+        for (const c of checks) {
+          if (c.candidateComments.length === 0) continue;
+          const fresh = [];
+          for (const b of c.candidateComments) {
+            const key = seen(c.root, blockKey(b));
+            if (liveFlagged.has(key)) continue;
+            liveFlagged.add(key);
+            fresh.push(b);
+          }
+          if (fresh.length > 0) freshCommentsByRoot.set(c.root, fresh);
+        }
+        state.flagged = [...liveFlagged];
+      },
+      ctx.stateDir
+    );
+  }
+  const lines = [];
+  for (const c of checks) {
+    if (c.lintErrors.length > 0) {
+      lines.push(
+        `${ctx.cliCmd} lint found ${c.lintErrors.length} error(s)${c.where}. Fix them before finishing; broken scope or exemplars are fixed with ${ctx.cliCmd} set, never by hand (${ctx.skillName} skill):`,
+        ...c.lintErrors.map((f) => `  ${f.where}: ${f.message}`)
+      );
+    }
+    const fresh = freshCommentsByRoot.get(c.root) ?? [];
+    if (fresh.length > 0 && c.commentsConfig) {
+      const rule = c.commentsConfig.rule ? `the comment rule in ${c.commentsConfig.rule}` : "the repo's comment rule";
+      lines.push(
+        `${fresh.length} comment(s) longer than ${c.commentsConfig.maxLines} lines in or near your changes${c.where}. Classify each one by ${rule} before finishing (${ctx.skillName} flow 7, Long comment):`,
+        ...fresh.map((b) => `  ${formatBlock(b)}`)
+      );
+    }
+  }
+  if (lines.length === 0) return pass;
+  return { block: true, reason: lines.join("\n") };
+}
+
+// src/hooks/adapters/agy.mjs
+var EDIT_TOOLS = /* @__PURE__ */ new Set(["edit_file", "write_file", "write_to_file", "replace_file_content", "multi_replace_file_content"]);
+var READ_TOOLS = /* @__PURE__ */ new Set(["read_file", "view_file"]);
+var SHELL_TOOLS = /* @__PURE__ */ new Set(["run_command"]);
+function quotePath(path, platform = process.platform) {
+  if (platform === "win32") return `"${path.replaceAll('"', '\\"')}"`;
+  return `'${path.replaceAll("'", "'\\''")}'`;
+}
+function agyContext(opts = {}) {
+  const bundle = opts.bundle ?? bundlePath();
+  return {
+    harness: "agy",
+    cliCmd: `node ${quotePath(bundle, opts.platform)}`,
+    skillName: "maintaining-decisions",
+    delivery: "deferred",
+    nativeRuleDirs: [],
+    stateDir: opts.stateDir
+  };
+}
+function agyScope(input) {
+  const id = input.conversationId ?? null;
+  return { agentKey: id, sessionKey: id };
+}
+function workspaceDirsOf(input) {
+  const paths = Array.isArray(input.workspacePaths) ? input.workspacePaths : [];
+  return input.cwd ? [...paths, input.cwd] : [...paths];
+}
+function parseToolArgs(toolCall) {
+  const raw = toolCall?.args;
+  if (!raw) return {};
+  if (typeof raw === "string") {
+    try {
+      const parsed = JSON.parse(raw);
+      return parsed && typeof parsed === "object" ? parsed : {};
+    } catch {
+      return {};
+    }
+  }
+  return typeof raw === "object" ? raw : {};
+}
+function agyNoopOutput(event) {
+  if (event === "pre-edit" || event === "stop") return JSON.stringify({ decision: "allow" });
+  return "{}";
+}
+function handleAgyEvent(event, input, opts = {}) {
+  const ctx = agyContext(opts);
+  const scope = agyScope(input);
+  const dirs = workspaceDirsOf(input);
+  const cwd = input.cwd || dirs[0];
+  switch (event) {
+    case "session-start": {
+      const text = onSessionStart(
+        {
+          scope,
+          workspaceDirs: dirs,
+          isCompact: Boolean(input.isCompact || input.source === "compact")
+        },
+        ctx
+      );
+      return text ? JSON.stringify({ injectSteps: [{ systemMessage: { systemMessage: text } }] }) : "{}";
+    }
+    case "pre-edit": {
+      const name = input.toolCall?.name;
+      if (name && !EDIT_TOOLS.has(name)) return JSON.stringify({ decision: "allow" });
+      const args = parseToolArgs(input.toolCall);
+      const file = args.Path || args.TargetFile || args.file_path;
+      if (typeof file !== "string" || !file) return JSON.stringify({ decision: "allow" });
+      const { deny, reason } = onPreEdit({ scope, files: [file], cwd }, ctx);
+      return deny ? JSON.stringify({ decision: "deny", reason }) : JSON.stringify({ decision: "allow" });
+    }
+    case "post-read": {
+      const name = input.toolCall?.name ?? "";
+      const args = parseToolArgs(input.toolCall);
+      if (READ_TOOLS.has(name)) {
+        const file = args.Path || args.AbsolutePath || args.file_path;
+        if (typeof file === "string" && file) onPostRead({ scope, files: [file], cwd }, ctx);
+      } else if (SHELL_TOOLS.has(name)) {
+        const command = args.CommandLine || args.command;
+        if (typeof command === "string" && command) onPostRead({ scope, shellCommand: command, cwd }, ctx);
+      }
+      return "{}";
+    }
+    case "pre-invocation": {
+      const text = onPreInvocation({ scope }, ctx);
+      return text ? JSON.stringify({ injectSteps: [{ systemMessage: { systemMessage: text } }] }) : "{}";
+    }
+    case "stop": {
+      if (input.fullyIdle === false) return JSON.stringify({ decision: "allow" });
+      if (input.continuationActive || typeof input.executionNum === "number" && input.executionNum > 0) {
+        return JSON.stringify({ decision: "allow" });
+      }
+      if (input.terminationReason && input.terminationReason !== "NO_TOOL_CALL") {
+        return JSON.stringify({ decision: "allow" });
+      }
+      const { block, reason } = onStop({ scope, workspaceDirs: dirs, alreadyContinuing: false }, ctx);
+      if (!block) return JSON.stringify({ decision: "allow" });
+      if (scope.sessionKey) {
+        const stopSig = createHash4("sha256").update(`${input.lastUserInput ?? ""}\0${reason}`).digest("hex").slice(0, 24);
+        const alreadyBlocked = withSession(
+          scope.sessionKey,
+          (state) => {
+            if (state.lastStopBlock === stopSig) return true;
+            state.lastStopBlock = stopSig;
+            return false;
+          },
+          ctx.stateDir
+        );
+        if (alreadyBlocked) return JSON.stringify({ decision: "allow" });
+      }
+      return JSON.stringify({ decision: "continue", reason });
+    }
+    default:
+      return agyNoopOutput(event);
+  }
+}
+function main(event) {
   try {
-    const { block, reason } = stop(JSON.parse(readFileSync14(0, "utf8")));
-    if (block) process.stdout.write(JSON.stringify({ decision: "block", reason }));
+    const input = JSON.parse(readFileSync10(0, "utf8"));
+    process.stdout.write(handleAgyEvent(event, input));
+  } catch {
+    process.stdout.write(agyNoopOutput(event));
+  }
+}
+
+// src/hooks/adapters/claude.mjs
+import { appendFileSync, existsSync as existsSync12, readFileSync as readFileSync11 } from "node:fs";
+function claudeContext(opts = {}) {
+  return {
+    harness: "claude",
+    cliCmd: "chochin",
+    skillName: "chochin:maintaining-decisions",
+    delivery: "inline",
+    nativeRuleDirs: [CLAUDE_RULES_DIR],
+    stateDir: opts.stateDir
+  };
+}
+function claudeScope(input) {
+  const sessionKey = input.session_id ?? null;
+  const agentKey = input.session_id ? [input.session_id, input.agent_id].filter(Boolean).join("-") : null;
+  return { agentKey, sessionKey };
+}
+function defineCommand(env, bundle) {
+  const file = env.CLAUDE_ENV_FILE;
+  const root = env.CLAUDE_PLUGIN_ROOT;
+  if (!file || !root && !bundle) return;
+  const target = bundle ?? `${/** @type {string} */
+  root.split("\\").join("/")}/lib/chochin.mjs`;
+  const posixBundle = target.split("\\").join("/");
+  const line = `chochin() { node '${posixBundle.replaceAll("'", "'\\''")}' "$@"; }
+`;
+  const current = existsSync12(file) ? readFileSync11(file, "utf8") : "";
+  if (!current.includes(line)) appendFileSync(file, line);
+}
+function handleClaudeEvent(event, input, opts = {}) {
+  const ctx = claudeContext(opts);
+  const scope = claudeScope(input);
+  switch (event) {
+    case "session-start": {
+      const context = onSessionStart(
+        {
+          scope,
+          workspaceDirs: input.cwd ? [input.cwd] : [],
+          isCompact: input.source === "compact"
+        },
+        ctx
+      );
+      return context ? JSON.stringify({ hookSpecificOutput: { hookEventName: "SessionStart", additionalContext: context } }) : "";
+    }
+    case "pre-edit": {
+      const file = input.tool_input?.file_path ?? input.tool_input?.notebook_path;
+      if (!file) return "";
+      const { deny, reason } = onPreEdit({ scope, files: [file], cwd: input.cwd }, ctx);
+      if (!deny) return "";
+      return JSON.stringify({
+        hookSpecificOutput: {
+          hookEventName: "PreToolUse",
+          permissionDecision: "deny",
+          permissionDecisionReason: reason
+        }
+      });
+    }
+    case "post-read": {
+      const isBash = input.tool_name === "Bash";
+      const context = onPostRead(
+        {
+          scope,
+          files: isBash ? [] : [input.tool_input?.file_path ?? ""].filter(Boolean),
+          shellCommand: isBash ? input.tool_input?.command ?? "" : void 0,
+          cwd: input.cwd
+        },
+        ctx
+      );
+      return context ? JSON.stringify({ hookSpecificOutput: { hookEventName: "PostToolUse", additionalContext: context } }) : "";
+    }
+    case "pre-invocation": {
+      onPreInvocation({ scope }, ctx);
+      return "";
+    }
+    case "stop": {
+      const { block, reason } = onStop(
+        {
+          scope,
+          workspaceDirs: input.cwd ? [input.cwd] : [],
+          alreadyContinuing: Boolean(input.stop_hook_active)
+        },
+        ctx
+      );
+      return block ? JSON.stringify({ decision: "block", reason }) : "";
+    }
+    default:
+      return "";
+  }
+}
+function main2(event) {
+  if (event === "session-start") {
+    try {
+      defineCommand(process.env);
+    } catch {
+    }
+  }
+  try {
+    const input = JSON.parse(readFileSync11(0, "utf8"));
+    const out = handleClaudeEvent(event, input);
+    if (out) process.stdout.write(out);
   } catch {
   }
 }
 
 // src/cli.mjs
-var HOOKS = { "session-start": main4, "pre-edit": main3, "post-read": main, stop: main5, nudge: main2 };
+var HOOK_EVENTS = /* @__PURE__ */ new Set(["session-start", "pre-edit", "post-read", "pre-invocation", "stop"]);
+var HOOK_HARNESSES = { claude: main2, agy: main };
 var OPTIONS = {
   list: { tag: { type: "string", multiple: true }, status: { type: "string" } },
   search: { tag: { type: "string", multiple: true }, status: { type: "string" } },
@@ -11035,7 +11849,6 @@ var OPTIONS = {
   comments: { diff: { type: "string" }, why: { type: "boolean" } },
   init: {},
   repos: {},
-  vendor: {},
   "tags list": {},
   "tags suggest": {},
   "tags add": { covers: { type: "string" }, keywords: { type: "string" } },
@@ -11046,7 +11859,7 @@ var OPTIONS = {
 function run(argv, io) {
   if (argv[0] === "-C") {
     const dir = argv[1] === void 0 ? "" : resolvePath2(io.cwd, argv[1]);
-    if (!dir || !existsSync15(dir)) {
+    if (!dir || !existsSync13(dir)) {
       io.err(`-C needs an existing directory
 
 ${USAGE}`);
@@ -11097,7 +11910,7 @@ ${USAGE}` : e.message);
   }
 }
 function dispatch(command, values, positionals, io) {
-  const cwd = realpathSync4.native(io.cwd);
+  const cwd = realpathSync6.native(io.cwd);
   if (command === "repos") {
     if (positionals.length > 0) throw new CliError("repos takes no arguments", 2);
     const lines = repoList(cwd);
@@ -11125,21 +11938,7 @@ function dispatch(command, values, positionals, io) {
     if (outside.length > 0) throw new CliError(`Not inside a git repo, so nothing was set up: ${outside.join(", ")}`, 1);
     for (const root2 of new Set(roots)) {
       io.out(`Setting up chochin in ${root2}:`);
-      init(root2, bundlePath()).forEach((line) => io.out(line));
-      io.out("");
-    }
-    let folder = cwd;
-    try {
-      folder = repoRoot(cwd);
-    } catch {
-    }
-    const below = roots.find((root2) => {
-      const rel = relative6(folder, root2);
-      return rel !== "" && !rel.startsWith("..") && !isAbsolute4(rel);
-    });
-    if (below && !roots.includes(folder)) {
-      io.out(`Sessions started in ${folder}:`);
-      io.out(`  ${sessionSettings(folder, `${relative6(folder, below).split(sep5).join("/")}/${VENDORED}`, { ifPresent: true })}`);
+      init(root2).forEach((line) => io.out(line));
       io.out("");
     }
     NEXT_STEPS.forEach((line) => io.out(line));
@@ -11153,11 +11952,6 @@ function dispatch(command, values, positionals, io) {
     if (positionals.length !== n) throw new CliError(`${command} takes ${n} argument(s)`, 2);
   };
   switch (command) {
-    case "vendor": {
-      expect(0);
-      io.out(vendor(root, bundlePath()));
-      return 0;
-    }
     case "list": {
       expect(0);
       assertKnownTags(loadVocabulary(root), values.tag ?? []);
@@ -11210,7 +12004,7 @@ function dispatch(command, values, positionals, io) {
         if (!record) throw new CliError(`no record named ${slug}; chochin search <what it's about> finds records by what they say`, 1);
         if (i > 0) io.out("");
         io.out(`${record.file}:`);
-        io.out(readFileSync15(join16(root, record.file), "utf8").trimEnd());
+        io.out(readFileSync12(join14(root, record.file), "utf8").trimEnd());
       });
       return 0;
     }
@@ -11353,7 +12147,48 @@ function locatePaths(cwd, paths) {
   if (found.some((at) => at.root !== root)) throw new CliError("the paths are in different repos; run chochin once per repo", 2);
   return { root, rels: found.map((at) => at.rel) };
 }
-if (process.argv[1] && realpathSync4(process.argv[1]) === fileURLToPath2(import.meta.url)) {
+function runHookCommand(hookArgs) {
+  let parsed;
+  try {
+    parsed = parseArgs({
+      args: hookArgs,
+      options: { harness: { type: "string", default: "claude" } },
+      allowPositionals: true,
+      strict: true
+    });
+  } catch (e) {
+    process.stderr.write(`${/** @type {Error} */
+    e.message}
+`);
+    process.exitCode = 1;
+    return;
+  }
+  const event = parsed.positionals[0] ?? "";
+  const harness = parsed.values.harness ?? "claude";
+  if (!HOOK_EVENTS.has(event)) {
+    process.stderr.write(`Unknown hook "${event}"; expected one of: ${[...HOOK_EVENTS].join(", ")}
+`);
+    process.exitCode = 1;
+    return;
+  }
+  const handler = HOOK_HARNESSES[harness];
+  if (!handler) {
+    process.stderr.write(`Unknown harness "${harness}"; expected one of: ${Object.keys(HOOK_HARNESSES).join(", ")}
+`);
+    process.exitCode = 1;
+    return;
+  }
+  handler(event);
+}
+function isMain() {
+  if (!process.argv[1]) return false;
+  try {
+    return realpathSync6.native(process.argv[1]) === realpathSync6.native(fileURLToPath2(import.meta.url));
+  } catch {
+    return false;
+  }
+}
+if (isMain()) {
   const args = process.argv.slice(2);
   if (args[0] !== "hook") {
     process.exitCode = run(args, {
@@ -11361,12 +12196,8 @@ if (process.argv[1] && realpathSync4(process.argv[1]) === fileURLToPath2(import.
       out: (line) => process.stdout.write(line + "\n"),
       err: (line) => process.stderr.write(line + "\n")
     });
-  } else if (HOOKS[args[1]]) {
-    HOOKS[args[1]]();
   } else {
-    process.stderr.write(`Unknown hook "${args[1] ?? ""}"; expected one of: ${Object.keys(HOOKS).join(", ")}
-`);
-    process.exitCode = 1;
+    runHookCommand(args.slice(1));
   }
 }
 export {

@@ -2,11 +2,11 @@
 // @ts-check
 // Usage: chochin <command> — see USAGE below.
 import { existsSync, readFileSync, realpathSync } from "node:fs"
-import { isAbsolute, join, relative, resolve as resolvePath, sep } from "node:path"
+import { join, resolve as resolvePath } from "node:path"
 import { fileURLToPath } from "node:url"
 import { parseArgs } from "node:util"
 import { CliError, listFiles, repoRoot } from "./repo.mjs"
-import { NEXT_STEPS, VENDORED, bundlePath, init, repoList, sessionSettings, vendor } from "./init.mjs"
+import { NEXT_STEPS, init, repoList } from "./init.mjs"
 import { CONFIG_FILE, commentSettings, findRoot, locate } from "./config.mjs"
 import { findRecord, loadRecords } from "./load.mjs"
 import {
@@ -37,15 +37,13 @@ import {
   suggestTags,
   tagUsage,
 } from "./tags.mjs"
-import { main as postRead } from "./hooks/post-read.mjs"
-import { main as nudge } from "./hooks/nudge.mjs"
-import { main as preEdit } from "./hooks/pre-edit.mjs"
-import { main as sessionStart } from "./hooks/session-start.mjs"
-import { main as stop } from "./hooks/stop.mjs"
+import { main as agyHook } from "./hooks/adapters/agy.mjs"
+import { main as claudeHook } from "./hooks/adapters/claude.mjs"
 import { USAGE } from "./usage.mjs"
 
-/** @type {Record<string, () => void>} */
-const HOOKS = { "session-start": sessionStart, "pre-edit": preEdit, "post-read": postRead, stop, nudge }
+const HOOK_EVENTS = new Set(["session-start", "pre-edit", "post-read", "pre-invocation", "stop"])
+/** @type {Record<string, (event: string) => void>} */
+const HOOK_HARNESSES = { claude: claudeHook, agy: agyHook }
 
 
 /** @type {Record<string, import("node:util").ParseArgsConfig["options"]>} */
@@ -69,7 +67,6 @@ const OPTIONS = {
   comments: { diff: { type: "string" }, why: { type: "boolean" } },
   init: {},
   repos: {},
-  vendor: {},
   "tags list": {},
   "tags suggest": {},
   "tags add": { covers: { type: "string" }, keywords: { type: "string" } },
@@ -162,20 +159,7 @@ function dispatch(command, values, positionals, io) {
     if (outside.length > 0) throw new CliError(`Not inside a git repo, so nothing was set up: ${outside.join(", ")}`, 1)
     for (const root of new Set(roots)) {
       io.out(`Setting up chochin in ${root}:`)
-      init(root, bundlePath()).forEach((line) => io.out(line))
-      io.out("")
-    }
-    let folder = cwd
-    try {
-      folder = repoRoot(cwd)
-    } catch {}
-    const below = roots.find((root) => {
-      const rel = relative(folder, root)
-      return rel !== "" && !rel.startsWith("..") && !isAbsolute(rel)
-    })
-    if (below && !roots.includes(folder)) {
-      io.out(`Sessions started in ${folder}:`)
-      io.out(`  ${sessionSettings(folder, `${relative(folder, below).split(sep).join("/")}/${VENDORED}`, { ifPresent: true })}`)
+      init(root).forEach((line) => io.out(line))
       io.out("")
     }
     NEXT_STEPS.forEach((line) => io.out(line))
@@ -191,11 +175,6 @@ function dispatch(command, values, positionals, io) {
   }
 
   switch (command) {
-    case "vendor": {
-      expect(0)
-      io.out(vendor(root, bundlePath()))
-      return 0
-    }
     case "list": {
       expect(0)
       assertKnownTags(loadVocabulary(root), values.tag ?? [])
@@ -397,7 +376,48 @@ function locatePaths(cwd, paths) {
   return { root, rels: found.map((at) => at.rel) }
 }
 
-if (process.argv[1] && realpathSync(process.argv[1]) === fileURLToPath(import.meta.url)) {
+/** @param {string[]} hookArgs */
+function runHookCommand(hookArgs) {
+  /** @type {{ values: { harness?: string }, positionals: string[] }} */
+  let parsed
+  try {
+    parsed = parseArgs({
+      args: hookArgs,
+      options: { harness: { type: "string", default: "claude" } },
+      allowPositionals: true,
+      strict: true,
+    })
+  } catch (e) {
+    process.stderr.write(`${/** @type {Error} */ (e).message}\n`)
+    process.exitCode = 1
+    return
+  }
+  const event = parsed.positionals[0] ?? ""
+  const harness = parsed.values.harness ?? "claude"
+  if (!HOOK_EVENTS.has(event)) {
+    process.stderr.write(`Unknown hook "${event}"; expected one of: ${[...HOOK_EVENTS].join(", ")}\n`)
+    process.exitCode = 1
+    return
+  }
+  const handler = HOOK_HARNESSES[harness]
+  if (!handler) {
+    process.stderr.write(`Unknown harness "${harness}"; expected one of: ${Object.keys(HOOK_HARNESSES).join(", ")}\n`)
+    process.exitCode = 1
+    return
+  }
+  handler(event)
+}
+
+function isMain() {
+  if (!process.argv[1]) return false
+  try {
+    return realpathSync.native(process.argv[1]) === realpathSync.native(fileURLToPath(import.meta.url))
+  } catch {
+    return false
+  }
+}
+
+if (isMain()) {
   const args = process.argv.slice(2)
   if (args[0] !== "hook") {
     process.exitCode = run(args, {
@@ -405,10 +425,7 @@ if (process.argv[1] && realpathSync(process.argv[1]) === fileURLToPath(import.me
       out: (line) => process.stdout.write(line + "\n"),
       err: (line) => process.stderr.write(line + "\n"),
     })
-  } else if (HOOKS[args[1]]) {
-    HOOKS[args[1]]()
   } else {
-    process.stderr.write(`Unknown hook "${args[1] ?? ""}"; expected one of: ${Object.keys(HOOKS).join(", ")}\n`)
-    process.exitCode = 1
+    runHookCommand(args.slice(1))
   }
 }

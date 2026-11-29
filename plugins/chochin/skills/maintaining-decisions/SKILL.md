@@ -6,10 +6,11 @@ description: Use when a design decision gets settled in a session (a sign-off, "
 # Maintaining decisions
 
 Each `<slug>.md` in the records folder (`records:` in `.chochin.yaml`, `docs/adr` by default) records a
-settled decision or an open question, and `chochin` does every piece of bookkeeping. **You write prose; the
-tool writes everything else.** Statuses, rules and format are in [reference.md](reference.md); the flags are
-in `chochin help`. Don't read the tool's source to learn it: this skill, its reference and the help are the
-reference.
+settled decision or an open question, and `chochin` does every piece of bookkeeping (throughout this skill,
+`chochin` refers to the `<chochin>` CLI command provided at session start, or `chochin` on `PATH`). **You
+write prose; the tool writes everything else.** Statuses, rules and format are in [reference.md](reference.md);
+the flags are in `chochin help`. Don't read the tool's source to learn it: this skill, its reference and the
+help are the reference.
 
 **The record is the one place a decision lives.** Other docs point at it; they never restate it.
 
@@ -33,7 +34,7 @@ it; otherwise:
 | What it is | Where it goes |
 |---|---|
 | A decision: a choice with a real alternative that someone could reinvent or undo | A record; `undecided` when the choice isn't settled |
-| A convention for one area of the repo, or for all its code | The repo's rules for agents, such as `.claude/rules/` |
+| A convention for one area of the repo, or for all its code | The repo's rules for agents, such as `.claude/rules/` or `.agents/rules/` |
 | A procedure | A skill |
 | How the code works today, or what another doc or a record already says | Nowhere |
 
@@ -167,7 +168,7 @@ goes through `resolve`.
 
 | Thought | Reality |
 |---|---|
-| "The path changed, a quick `sed` on the frontmatter fixes lint." | `chochin set`. Frontmatter is never edited by hand, by any tool: `sed`, heredoc, Edit or Write. |
+| "The path changed, a quick `sed` on the frontmatter fixes lint." | `chochin set`. Frontmatter is never edited by hand, by any tool: `sed`, heredoc, or editing/writing files directly. |
 | "I'll read `lint.mjs` to see what it checks." | `chochin lint` names each failure. |
 | "The user surely meant this too, I'll put it in the Decision and flag it." | Ask. The Decision holds what was decided, nothing more. |
 | "The wiki still says it's open, I'll update every mention." | Point the status lists at the record; report the rest. |

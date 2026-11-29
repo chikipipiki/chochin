@@ -4,11 +4,22 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { afterEach, describe, expect, it } from "vitest"
 import { run } from "../src/cli.mjs"
-import { postRead } from "../src/hooks/post-read.mjs"
-import { preEdit } from "../src/hooks/pre-edit.mjs"
-import { stop } from "../src/hooks/stop.mjs"
+import { locate } from "../src/config.mjs"
+import { claudeContext, claudeScope, handleClaudeEvent } from "../src/hooks/adapters/claude.mjs"
+import { onStop } from "../src/hooks/engine.mjs"
 import { lint } from "../src/lint.mjs"
 import { TAGS, makeRepo, record } from "./fixture.mjs"
+
+/** @param {import("../src/hooks/adapters/claude.mjs").ClaudeHookInput} input @param {{ stateDir?: string }} [opts] */
+const preEdit = (input, opts) => handleClaudeEvent("pre-edit", input, opts)
+/** @param {import("../src/hooks/adapters/claude.mjs").ClaudeHookInput} input @param {{ stateDir?: string }} [opts] */
+const postRead = (input, opts) => handleClaudeEvent("post-read", input, opts)
+/** @param {import("../src/hooks/adapters/claude.mjs").ClaudeHookInput} input @param {{ stateDir?: string }} [opts] */
+const stop = (input, opts) =>
+  onStop(
+    { scope: claudeScope(input), workspaceDirs: input.cwd ? [input.cwd] : [], alreadyContinuing: Boolean(input.stop_hook_active) },
+    claudeContext(opts),
+  )
 
 /** @type {(() => void)[]} */
 const cleanups = []
@@ -216,5 +227,12 @@ describe("commands that take paths", () => {
     const { code, err } = repo().cli("for", outside)
     expect(code).toBe(1)
     expect(err).toBe(`${outside} isn't inside an ADR repo (no .chochin.yaml at its git root)`)
+  })
+
+  it("locate() safely returns null for non-existent paths outside any git repo", () => {
+    const outside = tempDir()
+    expect(locate(outside, "does/not/exist/file.ts")).toBeNull()
+    expect(locate(outside, join(outside, "deeply/missing/dir/file.ts"))).toBeNull()
+    expect(locate(outside, "/nonexistent-chochin-root-xyz/sub/file.ts")).toBeNull()
   })
 })

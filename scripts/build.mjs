@@ -1,12 +1,27 @@
 // @ts-check
-import { readFileSync } from "node:fs"
+import { chmodSync, readFileSync } from "node:fs"
 import { build } from "esbuild"
 
-const { version } = JSON.parse(readFileSync(new URL("../plugin/.claude-plugin/plugin.json", import.meta.url), "utf8"))
+/** @param {string} rel */
+const readJson = rel => JSON.parse(readFileSync(new URL(rel, import.meta.url), "utf8"))
+
+const { version } = readJson("../package.json")
+const manifests = [
+  "../plugins/chochin/.antigravity-plugin/plugin.json",
+  "../plugins/chochin/.claude-plugin/plugin.json",
+]
+for (const rel of manifests) {
+  const manifest = readJson(rel)
+  if (manifest.version !== version) {
+    throw new Error(`Version mismatch: package.json is ${version}, but ${rel} is ${manifest.version}`)
+  }
+}
+
+const outfile = "plugins/chochin/lib/chochin.mjs"
 
 await build({
   entryPoints: ["src/cli.mjs"],
-  outfile: "plugin/lib/chochin.mjs",
+  outfile,
   bundle: true,
   platform: "node",
   format: "esm",
@@ -16,3 +31,12 @@ await build({
     js: `// chochin ${version}\nimport { createRequire } from "node:module"; const require = createRequire(import.meta.url);`,
   },
 })
+
+const built = readFileSync(outfile, "utf8")
+if (!built.startsWith("#!/usr/bin/env node\n")) {
+  throw new Error(`Expected ${outfile} to start with #!/usr/bin/env node`)
+}
+if (!built.includes(`// chochin ${version}`)) {
+  throw new Error(`Expected ${outfile} to contain // chochin ${version}`)
+}
+chmodSync(outfile, 0o755)

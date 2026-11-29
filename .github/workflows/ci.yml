@@ -33,10 +33,11 @@ jobs:
       - uses: actions/setup-node@v7
         with:
           node-version: 18
-      - run: node plugin/lib/chochin.mjs help
-      - run: node plugin/lib/chochin.mjs lint
-      - run: node plugin/lib/chochin.mjs search hooks
-      - run: echo '{"cwd":"."}' | node plugin/lib/chochin.mjs hook session-start
+      - run: node plugins/chochin/lib/chochin.mjs help
+      - run: node plugins/chochin/lib/chochin.mjs lint
+      - run: node plugins/chochin/lib/chochin.mjs search hooks
+      - run: echo '{"cwd":"."}' | node plugins/chochin/lib/chochin.mjs hook session-start --harness claude
+      - run: echo '{"cwd":".","workspacePaths":["."],"conversationId":"ci"}' | node plugins/chochin/lib/chochin.mjs hook session-start --harness agy
 
   bundle:
     runs-on: ubuntu-latest
@@ -49,6 +50,6 @@ jobs:
       - run: npm ci
       - run: npm run build
       - name: The committed bundle matches the source
-        run: git diff --exit-code -- plugin/lib/chochin.mjs
+        run: git diff --exit-code -- plugins/chochin/lib/chochin.mjs
       - name: chochin's own records
-        run: node plugin/lib/chochin.mjs lint
+        run: node plugins/chochin/lib/chochin.mjs lint

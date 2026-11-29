@@ -1,6 +1,6 @@
 // @ts-check
 // Long comment blocks: candidates for the repo's comment rule (`comments:` in .chochin.yaml). The line
-// count only picks what to look at; whether a comment stays is the reader's call (chochin:maintaining-decisions flow 7).
+// count only picks what to look at; whether a comment stays is the reader's call (maintaining-decisions flow 7).
 import { createHash } from "node:crypto"
 import { existsSync, readFileSync, statSync } from "node:fs"
 import { basename, join } from "node:path"
@@ -96,7 +96,7 @@ export function changedLines(root, ref) {
   /** @type {Map<string, Set<number> | "all">} */
   const changed = new Map()
   let file = ""
-  const diff = git(["diff", "-M", "-U0", "--no-color", "--no-ext-diff", "--src-prefix=a/", "--dst-prefix=b/", base], root)
+  const diff = git(["-c", "core.quotepath=false", "diff", "-M", "-U0", "--no-color", "--no-ext-diff", "--src-prefix=a/", "--dst-prefix=b/", base], root)
   for (const line of diff.split("\n")) {
     if (line.startsWith("+++ ")) {
       file = line === "+++ /dev/null" ? "" : line.slice(6)

@@ -2,10 +2,22 @@
   "name": "chochin",
   "version": "0.1.0",
   "private": true,
-  "type": "module",
-  "bin": {
-    "chochin": "./src/cli.mjs"
+  "description": "Deterministic, path-scoped ADR and scoped-rule injection for coding agents.",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/chikipipiki/chochin.git"
   },
+  "type": "module",
+  "engines": {
+    "node": ">=18"
+  },
+  "bin": {
+    "chochin": "./plugins/chochin/lib/chochin.mjs"
+  },
+  "files": [
+    "plugins/chochin/lib/chochin.mjs",
+    "README.md"
+  ],
   "scripts": {
     "test": "vitest run",
     "build": "node scripts/build.mjs"

@@ -1,19 +1,15 @@
 // @ts-check
-import { copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs"
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs"
 import { basename, dirname, join, relative, sep } from "node:path"
 import { fileURLToPath } from "node:url"
-import { CONFIG_FILE, VENDORED, config } from "./config.mjs"
+import { CONFIG_FILE, config } from "./config.mjs"
 import { lint } from "./lint.mjs"
 import { tagsFile } from "./load.mjs"
-import { CliError, repoRoot, reposUnder } from "./repo.mjs"
+import { repoRoot, reposUnder } from "./repo.mjs"
 
-// This repo serves chochin as its own marketplace. Every install and update line follows these two.
+// This repo serves chochin as its own plugin marketplace.
 export const MARKETPLACE = { name: "chochin", repo: "chikipipiki/chochin" }
-export const PLUGIN = `chochin@${MARKETPLACE.name}`
 export const INSTALL_HELP = `Install guide: https://github.com/chikipipiki/chochin#getting-started`
-export { VENDORED }
-const SETTINGS = ".claude/settings.json"
-const ALLOW = "Bash(chochin:*)"
 
 export const CONFIG_TEMPLATE = `# chochin: architecture decision records kept in this repo.
 # Every setting is optional. Each is commented out, showing its default, or an example where it has none.
@@ -49,7 +45,7 @@ const TAGS_TEMPLATE = `# The tag vocabulary. Each tag says what it covers and th
 /** The bundle this code runs from; from source, the built one next to it. */
 export function bundlePath() {
   const self = fileURLToPath(import.meta.url)
-  return basename(self) === "chochin.mjs" ? self : fileURLToPath(new URL("../plugin/lib/chochin.mjs", import.meta.url))
+  return basename(self) === "chochin.mjs" ? self : fileURLToPath(new URL("../plugins/chochin/lib/chochin.mjs", import.meta.url))
 }
 
 /** The version in a bundle's `// chochin <version>` header, or null. @param {string} path */
@@ -65,77 +61,23 @@ function writeNew(root, file, content) {
   return `wrote ${file}`
 }
 
-/** @param {unknown} command */
-const isNudge = (command) => typeof command === "string" && command.includes("chochin.mjs") && command.endsWith(" hook nudge")
-
 /**
- * The settings a session started in `dir` needs, keeping every other one: `chochin` commands allowed (the
- * briefings and the Stop hook send agents to chochin, which would otherwise ask the person every time), and the
- * install nudge, run from the vendored copy at `vendored` (relative to `dir`). A nudge already there is
- * pointed at `vendored`. `ifPresent` is for a folder's nudge, which runs another repo's copy: that checkout
- * can lack the file (an older branch, or the repo isn't there), so the nudge then says nothing.
- * @param {string} dir @param {string} vendored @param {{ ifPresent?: boolean }} [opts]
+ * Sets a git repo up for chochin (harness-neutral); never overwrites a file, so it's safe to run again.
+ * @param {string} root @returns {string[]}
  */
-export function sessionSettings(dir, vendored, { ifPresent = false } = {}) {
-  const path = join(dir, SETTINGS)
-  /** @type {Record<string, any>} */
-  let settings = {}
-  if (existsSync(path)) {
-    try {
-      settings = JSON.parse(readFileSync(path, "utf8"))
-    } catch {
-      throw new CliError(`${SETTINGS} isn't valid JSON; fix it, then run chochin init again`, 1)
-    }
-  }
-  const changes = []
-  const allow = ((settings.permissions ??= {}).allow ??= [])
-  if (!allow.includes(ALLOW)) {
-    allow.push(ALLOW)
-    changes.push(`${ALLOW} allowed`)
-  }
-  // WHY: `vendored` holds directory names; unescaped, a `$(…)` or `"` in one would run as shell at session start
-  const file = `"\${CLAUDE_PROJECT_DIR}/${vendored.replace(/["$`\\]/g, "\\$&")}"`
-  const command = ifPresent ? `[ ! -f ${file} ] || node ${file} hook nudge` : `node ${file} hook nudge`
-  /** @type {{ hooks?: Record<string, any>[] }[]} */
-  const starts = ((settings.hooks ??= {}).SessionStart ??= [])
-  const existing = starts.flatMap((group) => group.hooks ?? []).find((hook) => isNudge(hook.command))
-  if (!existing) {
-    starts.push({ hooks: [{ type: "command", command, timeout: 10 }] })
-    changes.push("install nudge added")
-  } else if (existing.command !== command) {
-    existing.command = command
-    changes.push(`install nudge now runs ${vendored}`)
-  }
-  if (changes.length === 0) return `kept ${SETTINGS} (${ALLOW} allowed, install nudge set)`
-  mkdirSync(dirname(path), { recursive: true })
-  writeFileSync(path, JSON.stringify(settings, null, 2) + "\n")
-  return `updated ${SETTINGS} (${changes.join(", ")})`
-}
-
-/**
- * Sets a git repo up for chochin; never overwrites a file, so it's safe to run again.
- * @param {string} root @param {string} bundle @returns {string[]}
- */
-export function init(root, bundle) {
+export function init(root) {
   const done = [writeNew(root, CONFIG_FILE, CONFIG_TEMPLATE)]
   config(root)
-  done.push(writeNew(root, tagsFile(root), TAGS_TEMPLATE), sessionSettings(root, VENDORED))
-  if (existsSync(join(root, VENDORED))) done.push(`kept ${VENDORED} (chochin vendor updates it)`)
-  else {
-    mkdirSync(join(root, dirname(VENDORED)), { recursive: true })
-    copyFileSync(bundle, join(root, VENDORED))
-    done.push(`wrote ${VENDORED} (chochin ${bundleVersion(bundle) ?? "dev"}) for CI and plain terminals`)
-  }
+  done.push(writeNew(root, tagsFile(root), TAGS_TEMPLATE))
   return [...done.map((line) => `  ${line}`), "", ...lintSummary(root)]
 }
 
 /** What follows `init`, said once however many repos it set up. */
 export const NEXT_STEPS = [
   "Next:",
-  `  Each person, once per machine: claude plugin marketplace add ${MARKETPLACE.repo}`,
-  `                                 claude plugin install ${PLUGIN}   (user scope, the default: once covers every repo)`,
-  `                                 ${INSTALL_HELP}`,
-  `  CI: run \`node ${VENDORED} lint\` on every pull request.`,
+  `  Claude Code: claude plugin marketplace add ${MARKETPLACE.repo} && claude plugin install chochin@${MARKETPLACE.name}`,
+  `  Antigravity (agy): register plugins/chochin via .agents/plugins.json (${INSTALL_HELP})`,
+  "  CI: run `npx chochin lint` on every pull request.",
 ]
 
 /**
@@ -186,21 +128,6 @@ function lintSummary(root) {
   if (errors.some(isMarker))
     lines.push(`Markers in fixtures or generated code: list their folders in ${CONFIG_FILE}, as in skip: [test/, generated/]. Then run chochin lint again.`)
   if (!errors.every(isMarker))
-    lines.push("Errors in the records themselves are fixed through the chochin:maintaining-decisions skill.")
+    lines.push("Errors in the records themselves are fixed through the maintaining-decisions skill.")
   return lines
-}
-
-/** Replaces the vendored copy with this bundle. @param {string} root @param {string} bundle */
-export function vendor(root, bundle) {
-  const target = join(root, VENDORED)
-  const to = bundleVersion(bundle) ?? "dev"
-  if (!existsSync(target)) {
-    mkdirSync(dirname(target), { recursive: true })
-    copyFileSync(bundle, target)
-    return `wrote ${VENDORED} (chochin ${to})`
-  }
-  if (readFileSync(target, "utf8") === readFileSync(bundle, "utf8")) return `${VENDORED} is already chochin ${to}`
-  const from = bundleVersion(target) ?? "unknown"
-  copyFileSync(bundle, target)
-  return `updated ${VENDORED}: chochin ${from} → ${to}`
 }

@@ -7,7 +7,7 @@
   "plugins": [
     {
       "name": "chochin",
-      "source": "./plugin",
+      "source": "./plugins/chochin",
       "description": "Architecture decision records kept in the repo: a CLI, plus hooks and a skill that brief agents on the decisions behind the files they touch"
     }
   ]
