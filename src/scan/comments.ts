@@ -1,9 +1,10 @@
 // Long comment blocks: candidates for the repo's comment rule (`comments:` in .chochin.yaml).
 import { createHash } from "node:crypto"
 import { basename, join } from "node:path"
-import { COMMENT_DEFAULTS, config, isSkippedPath, type CommentsConfig } from "../core/config.ts"
+import { COMMENT_DEFAULTS, config, isSkippedPath, type ChochinConfig, type CommentsConfig } from "../core/config.ts"
 import { readTextFile } from "../core/fs.ts"
 import { git, listFiles, mergeBase, resolveHead, untrackedFiles } from "../core/git.ts"
+import { normalizeRepoPath } from "../core/paths.ts"
 
 const SLASH = new Set([
   ".cs", ".ts", ".tsx", ".mts", ".cts", ".js", ".mjs", ".cjs", ".tsp",
@@ -83,10 +84,11 @@ function commentsIn(
   root: string,
   file: string,
   settings: CommentsConfig,
-  skip: readonly string[],
+  cfg: ChochinConfig,
   minLines?: number,
 ): CommentBlock[] {
-  const syntax = isSkippedPath(skip, file) ? null : syntaxOf(file)
+  if (normalizeRepoPath(file) === cfg.tags || isSkippedPath(cfg.skip, file)) return []
+  const syntax = syntaxOf(file)
   if (!syntax) return []
   const text = readTextFile(join(root, file))
   if (text === null) return []
@@ -97,7 +99,7 @@ export function longComments(root: string, files: readonly string[], minLines?: 
   if (files.length === 0) return []
   const cfg = config(root)
   const settings = cfg.comments ?? COMMENT_DEFAULTS
-  return files.flatMap((f) => commentsIn(root, f, settings, cfg.skip, minLines))
+  return files.flatMap((f) => commentsIn(root, f, settings, cfg, minLines))
 }
 
 /**
@@ -179,7 +181,7 @@ export function changedComments(root: string, ref: string, near = 0): CommentBlo
       for (let n = from; n <= to; n++) if (lines.has(n)) return true
       return false
     }
-    for (const block of commentsIn(root, file, settings, cfg.skip)) {
+    for (const block of commentsIn(root, file, settings, cfg)) {
       if (touched(block.line, block.end)) blocks.push(block)
       else if (near > 0 && !isWhy(block, whyTag) && touched(block.line - near, block.end + near)) blocks.push(block)
     }

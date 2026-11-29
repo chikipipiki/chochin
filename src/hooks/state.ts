@@ -1,6 +1,16 @@
 // Single generalized per-agent & per-session locked atomic state store for hooks.
 import { createHash } from "node:crypto"
-import { existsSync, lstatSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs"
+import {
+  existsSync,
+  lstatSync,
+  mkdirSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+  type Stats,
+} from "node:fs"
 import { tmpdir } from "node:os"
 import { join, resolve } from "node:path"
 
@@ -86,35 +96,43 @@ function normalizeState(raw: unknown): SessionState {
 }
 
 /** Private per-user directory under os.tmpdir(), or explicit override via CHOCHIN_STATE_DIR. */
-function defaultStateDir(): { dir: string; isDefault: boolean } {
+function defaultStateDir(): string {
   const envDir = process.env.CHOCHIN_STATE_DIR
   if (typeof envDir === "string" && envDir.length > 0) {
-    return { dir: resolve(envDir), isDefault: false }
+    return resolve(envDir)
   }
   const uid = typeof process.getuid === "function" ? process.getuid() : null
-  return { dir: join(tmpdir(), `chochin-${uid ?? "user"}`), isDefault: true }
+  return join(tmpdir(), `chochin-${uid ?? "user"}`)
 }
 
 /**
- * Ensures `dir` exists and validates it is a directory (plus ownership and non-group/world-writable
- * permissions when using the default per-user tmp dir on POSIX).
+ * Ensures `dir` exists and validates it is a directory (plus symlink, ownership, and non-group/world-writable
+ * permission checks on POSIX).
  */
 function resolveStateDir(stateDir: string | undefined, create: boolean): string | null {
-  const { dir, isDefault } = stateDir !== undefined ? { dir: stateDir, isDefault: false } : defaultStateDir()
-  if (!existsSync(dir)) {
+  const dir = stateDir !== undefined ? stateDir : defaultStateDir()
+  const getuid = typeof process.getuid === "function" ? process.getuid.bind(process) : null
+  let st: Stats
+  try {
+    st = getuid ? lstatSync(dir) : statSync(dir)
+  } catch (err: unknown) {
+    if (getErrnoCode(err) !== "ENOENT") throw err
     if (!create) return null
     mkdirSync(dir, { recursive: true, mode: 0o700 })
+    st = getuid ? lstatSync(dir) : statSync(dir)
   }
-  if (isDefault && typeof process.getuid === "function") {
-    const st = lstatSync(dir)
-    if (!st.isDirectory() || st.uid !== process.getuid() || (st.mode & 0o022) !== 0) {
+  if (getuid) {
+    if (st.isSymbolicLink()) {
       throw new Error(`chochin: refusing to use unsafe state directory ${dir}`)
     }
-  } else {
-    const st = statSync(dir)
     if (!st.isDirectory()) {
       throw new Error(`chochin: state directory path is not a directory: ${dir}`)
     }
+    if (st.uid !== getuid() || (st.mode & 0o022) !== 0) {
+      throw new Error(`chochin: refusing to use unsafe state directory ${dir}`)
+    }
+  } else if (!st.isDirectory()) {
+    throw new Error(`chochin: state directory path is not a directory: ${dir}`)
   }
   return dir
 }
@@ -128,7 +146,7 @@ function acquireLock(lockDir: string): void {
   const deadline = Date.now() + LOCK_TIMEOUT_MS
   for (;;) {
     try {
-      mkdirSync(lockDir)
+      mkdirSync(lockDir, { mode: 0o700 })
       return
     } catch (err: unknown) {
       if (getErrnoCode(err) !== "EEXIST") throw err

@@ -8,6 +8,9 @@ interface Manifest {
 const readJson = (rel: string): Manifest => JSON.parse(readFileSync(new URL(rel, import.meta.url), "utf8")) as Manifest
 
 const { version } = readJson("../package.json")
+if (typeof version !== "string" || version.length === 0) {
+  throw new Error("Missing or empty version in package.json")
+}
 const manifests = [
   "../plugins/chochin/.antigravity-plugin/plugin.json",
   "../plugins/chochin/.claude-plugin/plugin.json",

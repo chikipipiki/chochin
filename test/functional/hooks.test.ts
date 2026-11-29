@@ -1,7 +1,8 @@
-import { execFileSync } from "node:child_process"
+import { execFileSync, spawn } from "node:child_process"
 import { mkdirSync, mkdtempSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
-import { join } from "node:path"
+import { join, resolve } from "node:path"
+import { pathToFileURL } from "node:url"
 import { afterEach, describe, expect, it } from "vitest"
 import { FileSessionStore } from "../../src/hooks/state.ts"
 import { BUNDLE_PATH, PLUGIN_DIR, makeRepo, record, runBundle, type RepoFixture } from "../fixture.ts"
@@ -175,5 +176,51 @@ describe("agy hooks fail-open (subprocess)", () => {
     })
     expect(agyReadRes.status).toBe(0)
     expect(agyReadRes.stdout).toBe("{}")
+  })
+})
+
+describe("FileSessionStore multi-process lock contention (subprocess)", () => {
+  it("preserves every update under concurrent multi-process FileSessionStore.update lock contention", async () => {
+    const dir = tempDir()
+    const store = new FileSessionStore(dir)
+    const key = "concurrent-mp-agent"
+    const workers = 3
+    const iterations = 8
+    const stateModuleUrl = pathToFileURL(resolve("src/hooks/state.ts")).href
+    const workerScript = `
+      import { FileSessionStore } from ${JSON.stringify(stateModuleUrl)};
+      const [dir, key, workerId, countStr] = process.argv.slice(1);
+      const store = new FileSessionStore(dir);
+      const count = Number(countStr);
+      for (let i = 0; i < count; i++) {
+        store.update(key, (state) => {
+          state.shown.push(\`w\${workerId}:\${i}\`);
+        });
+      }
+    `
+
+    const runWorker = (workerId: number): Promise<void> =>
+      new Promise((res, rej) => {
+        const child = spawn(
+          process.execPath,
+          ["--import", "tsx", "--input-type=module", "-e", workerScript, dir, key, String(workerId), String(iterations)],
+          { stdio: ["ignore", "pipe", "pipe"] },
+        )
+        let stderr = ""
+        child.stderr.on("data", (chunk: Buffer) => {
+          stderr += chunk.toString("utf8")
+        })
+        child.on("error", rej)
+        child.on("close", (code) => {
+          if (code === 0) res()
+          else rej(new Error(`worker ${workerId} exited with ${code}: ${stderr}`))
+        })
+      })
+
+    await Promise.all(Array.from({ length: workers }, (_, idx) => runWorker(idx)))
+
+    const finalShown = store.read(key).shown
+    expect(finalShown).toHaveLength(workers * iterations)
+    expect(new Set(finalShown).size).toBe(workers * iterations)
   })
 })

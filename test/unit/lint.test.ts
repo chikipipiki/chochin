@@ -244,6 +244,17 @@ describe("markers", () => {
       .write("src/blob.bin", Buffer.concat([Buffer.from([0, 1, 2]), Buffer.from("ADR ghost: why")]))
     expect(messages(r).errors).toEqual([])
   })
+
+  it("finds markers accurately even when git config enables color.grep=always and grep.column=true", () => {
+    const r = repo()
+      .write("docs/chochin/adr/known.md", record())
+      .write("src/a.ts", "const x = 1\n// ADR ghost: why\n")
+      .commit()
+    r.git("config", "color.grep", "always")
+    r.git("config", "grep.column", "true")
+    const result = lint(r.root)
+    expect(result.errors).toEqual([{ where: "src/a.ts:2", message: "marker names no record: ghost" }])
+  })
 })
 
 describe("--base", () => {

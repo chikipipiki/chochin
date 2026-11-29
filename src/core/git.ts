@@ -132,7 +132,7 @@ export function gitGrep(root: string, posixPattern: string): GitGrepMatch[] | nu
   try {
     out = execFileSync(
       "git",
-      ["-c", "core.quotepath=false", "grep", "-n", "-I", "-E", "-z", "--", posixPattern],
+      ["-c", "core.quotepath=false", "grep", "-n", "-I", "-E", "-z", "--no-color", "--no-column", "--", posixPattern],
       {
         cwd: root,
         encoding: "utf8",

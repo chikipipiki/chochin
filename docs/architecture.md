@@ -128,7 +128,7 @@ flowchart TB
     end
 
     subgraph L1["Layer 1: Core Infrastructure (src/core/)"]
-        C_CFG["config.ts (findRoot, locate, readConfig, config, isSkipped)"]
+        C_CFG["config.ts (findRoot, locate, readConfig, config, isSkippedPath)"]
         C_GIT["git.ts (git, repoRoot, reposUnder, listFiles, gitGrep)"]
         C_FS["fs.ts (readTextFile, parseFrontmatter, YAML_STYLE)"]
         C_PATH["paths.ts (toPosix, normalizeRepoPath, isWithinRoot, resolveRealPath)"]
@@ -155,7 +155,6 @@ flowchart TB
     H_SADR --> L3
     H_CLINT --> R_LINT
     H_CCOM --> S_COM
-    H_STATE --> R_REC
     H_SHELL --> V_STEM
     L4 --> L1
 
@@ -175,7 +174,7 @@ Every source file in `src/` and `scripts/build.ts`:
 
 | File | Responsibility | Key Exports | State / Caching |
 |---|---|---|---|
-| `src/core/config.ts` | `.chochin.yaml` discovery, schema validation, defaults, per-path repo location, and `skip` checks. | `CONFIG_FILE`, `DEFAULT_RECORDS`, `DEFAULT_TAGS`, `CommentsConfig`, `ChochinConfig`, `ConfigResult`, `LocatedPath`, `findRoot`, `locate`, `readConfig`, `config`, `recordDir`, `tagsFile`, `commentSettings`, `isSkipped` | Module-level `Map<string, CacheEntry>` keyed by `realpathSync.native(root)`, invalidated on `(mtimeMs, size)`; `comments.rule` existence on disk is checked fresh every call. |
+| `src/core/config.ts` | `.chochin.yaml` discovery, schema validation, defaults, per-path repo location, and `skip` checks. | `CONFIG_FILE`, `DEFAULT_RECORDS`, `DEFAULT_TAGS`, `COMMENT_DEFAULTS`, `CommentsConfig`, `ChochinConfig`, `ConfigResult`, `LocatedPath`, `findRoot`, `locate`, `readConfig`, `config`, `recordDir`, `tagsFile`, `commentSettings`, `isSkippedPath` | Module-level `Map<string, CacheEntry>` keyed by `realpathSync.native(root)`, invalidated on `(mtimeMs, size)`; `comments.rule` existence on disk is checked fresh every call. |
 | `src/core/errors.ts` | Typed CLI error carrying process exit code (`1` domain/runtime error, `2` usage/argument error). | `CliError` | Stateless. |
 | `src/core/fs.ts` | TOCTOU-safe UTF-8 file reading (skips missing/non-regular files and binaries with NUL in first 8 KB) and Markdown YAML frontmatter splitting. | `YAML_STYLE`, `FrontmatterResult`, `readTextFile`, `parseFrontmatter` | Stateless. |
 | `src/core/git.ts` | Thin synchronous `execFileSync("git", ...)` wrappers (`256 MB` maxBuffer), repo tree walking, and `git grep -n -I -E -z`. | `GitGrepMatch`, `git`, `repoRoot`, `reposUnder`, `listFiles`, `untrackedFiles`, `resolveHead`, `mergeBase`, `changedFiles`, `filesAt`, `showAt`, `gitGrep` | Module-level `rootCache` (`Map<string, string>`) memoizing canonical `realpathSync.native(cwd)` → git toplevel (re-validated via `existsSync(join(cached, ".git"))`). |
@@ -219,7 +218,7 @@ Every source file in `src/` and `scripts/build.ts`:
 | `src/hooks/state.ts` | `ISessionStore` interface, `SessionState` / source-owned open `PendingItem` (`{ sourceId, keys, data }`) schemas, and `FileSessionStore` with lockdir mutual exclusion, stale-lock recovery, atomic tmp+rename, and no-op write skipping. | `PendingItem`, `SessionState`, `ISessionStore`, `FileSessionStore`, `seen`, `noteKnown` | On-disk JSON per `scopeKey` hash under `CHOCHIN_STATE_DIR` or `<tmpdir>/chochin-<uid>/`. |
 | `src/hooks/workspace.ts` | Deduplicates workspace directories via `realpathSync.native` and locates opted-in Chochin repos at or up to 2 levels below workspace dirs. | `LocatedRepo`, `canonicalDirs`, `locateRepos` | Stateless. |
 | `src/hooks/shell.ts` | Quote-, escape-, redirect-, heredoc-, subshell-, and `cd`-aware shell command tokenizer extracting existing read files and ADR slugs passed to `chochin` CLI invocations. | `ParsedShellCommand`, `ParseShellOptions`, `isChochinExecutable`, `parseShellCommand` | Stateless per command. |
-| `src/hooks/rules.ts` | Two-pass scoped rule loader & matcher across `.claude/rules` (`paths`) and `.agents/rules` (`trigger: glob` + brace-safe `splitGlobs`), deduplicating mirrored/symlinked rules by stripped-body SHA-256 hash and canonical realpath. | `CLAUDE_RULES_DIR`, `RuleMatchOptions`, `RuleMatchResult`, `splitGlobs`, `matchScopedRules` | Stateless (re-reads rule files per hook invocation; per-file errors isolated). |
+| `src/hooks/rules.ts` | Two-pass scoped rule loader & matcher across `.claude/rules` (`paths`) and `.agents/rules` (`trigger: glob` + brace-safe `splitGlobs`), deduplicating mirrored/symlinked rules by stripped-body SHA-256 hash and canonical realpath. | `RULES_SOURCE_ID`, `CLAUDE_RULES_DIR`, `RuleMatchOptions`, `RuleMatchResult`, `splitGlobs`, `matchScopedRules` | Stateless (re-reads rule files per hook invocation; per-file errors isolated). |
 | `src/hooks/engine.ts` | Harness-agnostic lifecycle orchestrator implementing `onSessionStart`, `onPostRead`, `onPreEdit`, `onPreInvocation`, and `onStop`, plus `createDefaultHookEngine` factory. | `SessionStartParams`, `PostReadParams`, `PreEditParams`, `PreEditDecision`, `PreInvocationParams`, `StopParams`, `StopDecision`, `HookEngine`, `createDefaultHookEngine` | Delegates persistence to `ISessionStore`. |
 | `src/hooks/sources/adr.ts` | `BriefingSource` (`id: "adr"`, `appliesOn: ["read", "edit"]`) collecting unseen applicable ADRs & stale markers and rendering read/edit briefing blocks. | `AdrBriefingSource` | Stateless. |
 | `src/hooks/sources/rules.ts` | `BriefingSource` (`id: "rules"`, `appliesOn: ["read"]`) wrapping `matchScopedRules` (suppressing `nativeRuleDirs` on shell reads) and rendering rule bodies. | `ScopedRuleBriefingSource` | Stateless. |
@@ -356,8 +355,8 @@ classDiagram
 
     class HookEngine {
         -ISessionStore store
-        +BriefingSource[] sources
-        +StopCheck[] stopChecks
+        -BriefingSource[] sources
+        -StopCheck[] stopChecks
         +onSessionStart(params, ctx) string
         +onPostRead(params, ctx) string
         +onPreEdit(params, ctx) PreEditDecision
@@ -492,11 +491,13 @@ Validation & merge hygiene enforced by `Vocabulary`:
 
 State directory resolution:
 1. `CHOCHIN_STATE_DIR` env var (resolved path — used by tests for isolation), or
-2. `<os.tmpdir()>/chochin-<uid>` on POSIX (`mode: 0o700`, verified via `lstatSync` to be a directory owned by `process.getuid()`) or `<os.tmpdir()>/chochin-user` on Windows.
+2. `<os.tmpdir()>/chochin-<uid>` on POSIX (`mode: 0o700`) or `<os.tmpdir()>/chochin-user` on Windows.
+
+On POSIX, every resolved state directory (including `CHOCHIN_STATE_DIR`) is verified via `lstatSync` to be a real directory (not a symlink) owned by `process.getuid()` with no group/world write bits (`(st.mode & 0o022) === 0`).
 
 File path per `scopeKey`:
 - `<stateDir>/chochin-session-<sha256(scopeKey).slice(0, 24)>.json`
-- Lock directory: `<stateFile>.lock` (atomic `mkdirSync`)
+- Lock directory: `<stateFile>.lock` (atomic `mkdirSync` with `mode: 0o700`)
 - Temp write file: `<stateFile>.tmp.<pid>.<timestamp>.<rand>` (`mode: 0o600`, renamed atomically over `<stateFile>`)
 
 ```json
@@ -595,7 +596,7 @@ sequenceDiagram
     Adapter->>Engine: onPreEdit({scope, files, cwd}, ctx)
     Engine->>Store: read(agentKey) + read(sessionKey) [lock-free]
     Engine->>Sources: AdrBriefingSource.collect(mode="edit") [outside lock, rules skipped]
-    Engine->>Store: update(sessionKey: add roots, clear lastStopBlock) + update(agentKey: claimFresh -> shown)
+    Engine->>Store: update(sessionKey: add roots, clear lastStopBlock) + update(agentKey: claimUnseen -> shown)
     alt unseen ADRs or stale markers found
         Engine-->>Adapter: {deny: true, reason}
         Adapter-->>CC: stdout {hookSpecificOutput: {hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason}}
@@ -647,7 +648,7 @@ sequenceDiagram
     alt Same-turn Edit BEFORE next PreInvocation
         AGY->>Adapter: PreToolUse (edit_file / write_file / replace_file_content)
         Adapter->>Engine: onPreEdit({scope, files, cwd}, ctx)
-        Engine->>Store: update(agentKey: record root, clear lastStopBlock, claimFresh ADRs -> shown)
+        Engine->>Store: update(agentKey: record root, clear lastStopBlock, claimUnseen ADRs -> shown)
         Adapter-->>AGY: {decision: "deny", reason: "Edit paused once..."}
         Note right of Store: Claimed ADRs are now in shown so PreInvocation skips them
     end
@@ -733,8 +734,8 @@ flowchart LR
 
 1. Targeted scans (`applicableTo` during hooks and `chochin for`) call `scanMarkers(root, existingFiles)`, reading only the requested non-skipped files via `readTextFile()`.
 2. Full-repository scans (`chochin lint`, `chochin refs`) call `scanAllMarkers(root)`:
-   - Runs `git -c core.quotepath=false grep -n -I -E -z -- "<marker> [a-z0-9]+(-[a-z0-9]+)*:"` over all tracked files (`-I` skips binaries natively in C).
-   - Filters hits through `isScanned(root, file)` (excluding `recordDir(root)/`, `tagsFile(root)`, `.chochin.yaml`, and configured `skip:` entries) and runs the exact JS `(?<!\w)<marker> (<slug>):` regex (`extractLineMarkers`) on each matched line (stripping trailing `*/` or `-->`).
+   - Runs `git -c core.quotepath=false grep -n -I -E -z --no-color --no-column -- "<marker> [a-z0-9]+(-[a-z0-9]+)*:"` over all tracked files (`-I` skips binaries natively in C).
+   - Filters hits through `isScanned(cfg, file)` (excluding `cfg.records/`, `cfg.tags`, `.chochin.yaml`, and configured `skip:` entries) and runs the exact JS `(?<!\w)<marker> (<slug>):` regex (`extractLineMarkers`) on each matched line (stripping trailing `*/` or `-->`).
    - Scans only `untrackedFiles(root)` in JS via `scanFile()`.
    - If `gitGrep()` returns `null` (git grep unavailable), seamlessly falls back to `scanMarkers(root, listFiles(root))`.
 

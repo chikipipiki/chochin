@@ -312,20 +312,31 @@ export class Vocabulary {
     this.requireDoc()
   }
 
-  /** Folds `from`'s keywords and name into `into` in `tags.yaml` (renaming when `into` is new). */
-  mergeEntry(from: string, into: string): { renamed: boolean } {
+  /** Validates and computes folded keywords for merging `from` into `into` without mutating state. */
+  planMerge(from: string, into: string): { source: Tag; target: Tag | undefined; folded: string[] } {
     if (from === into) throw new CliError("a tag can't be merged into itself", 2)
     if (!SLUG_RE.test(into)) throw new CliError(`"${into}" is not a valid tag (lowercase words joined by -)`, 1)
     const source = this.tags.get(from)
     if (!source) throw new CliError(this.unknownTagMessage(from), 1)
     const target = this.tags.get(into)
-
-    const { doc, map } = this.requireDoc()
     const folded = [
       ...(target?.keywords ?? []),
       ...source.keywords,
       ...(GENERIC_WORDS.has(from) ? [] : [from]),
     ].filter((k, i, all) => k !== into && all.indexOf(k) === i)
+    if (folded.length === 0) {
+      throw new CliError(
+        `merging "${from}" into "${into}" would leave "${into}" with no keywords; add another keyword to "${from}" first`,
+        1,
+      )
+    }
+    return { source, target, folded }
+  }
+
+  /** Folds `from`'s keywords and name into `into` in `tags.yaml` (renaming when `into` is new). */
+  mergeEntry(from: string, into: string): { renamed: boolean } {
+    const { source, target, folded } = this.planMerge(from, into)
+    const { doc, map } = this.requireDoc()
     const merged: Tag = { name: into, covers: target?.covers ?? source.covers, keywords: folded }
     map.delete(from)
     if (target) map.delete(into)

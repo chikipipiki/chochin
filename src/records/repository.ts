@@ -326,7 +326,7 @@ export class RecordRepository {
     if (from === into) throw new CliError("a tag can't be merged into itself", 2)
     if (!SLUG_RE.test(into)) throw new CliError(`"${into}" is not a valid tag (lowercase words joined by -)`, 1)
     const vocab = Vocabulary.load(this.root)
-    if (!vocab.has(from)) throw new CliError(vocab.unknownTagMessage(from), 1)
+    vocab.planMerge(from, into)
 
     const records = this.loadAll().filter((r) => r.tags.includes(from))
     const broken = records.filter((r) => !r.doc || r.doc.errors.length > 0)

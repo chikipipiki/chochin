@@ -2,7 +2,7 @@
 import { createHash } from "node:crypto"
 import { existsSync } from "node:fs"
 import { join } from "node:path"
-import { CONFIG_FILE, findRoot, locate, readConfig } from "../core/config.ts"
+import { CONFIG_FILE, DEFAULT_RECORDS, findRoot, locate, readConfig } from "../core/config.ts"
 import { git } from "../core/git.ts"
 import { readCommands } from "../core/usage.ts"
 import {
@@ -70,6 +70,14 @@ export interface StopDecision {
   reason: string
 }
 
+function safeRecordsDir(root: string): string {
+  try {
+    return readConfig(root).config.records
+  } catch {
+    return DEFAULT_RECORDS
+  }
+}
+
 export class HookEngine {
   private readonly store: ISessionStore
   private readonly sources: readonly BriefingSource[]
@@ -94,14 +102,14 @@ export class HookEngine {
     if (repos.length === 0) return null
 
     const listed = (labelled: readonly LocatedRepo[]): string[] =>
-      labelled.map(({ root, label }) => `  ${label}: records in ${readConfig(root).config.records}/`)
+      labelled.map(({ root, label }) => `  ${label}: records in ${safeRecordsDir(root)}/`)
     const inOne = `Before introducing a mechanism in one (a helper, abstraction, cache, retry, pattern or new seam), run \`${ctx.cliCmd} -C <repo> search <what it does>\`: an accepted record means use what it names. Undecided records are open questions (\`${ctx.cliCmd} -C <repo> list --status undecided\`); never treat one as settled in code. Recording, superseding, resolving or deprecating one goes through the ${ctx.skillName} skill.`
 
     if (repos[0].label === null) {
       const { root } = repos[0]
       const below = repos.slice(1)
       return [
-        `This repo keeps its architecture decisions as records in ${readConfig(root).config.records}/ (chochin). Applicable records and path-scoped rules are briefed automatically as you read or edit files. Before introducing a mechanism (a helper, abstraction, cache, retry, pattern or new seam), run \`${ctx.cliCmd} search <what it does>\`: an accepted record means use what it names.`,
+        `This repo keeps its architecture decisions as records in ${safeRecordsDir(root)}/ (chochin). Applicable records and path-scoped rules are briefed automatically as you read or edit files. Before introducing a mechanism (a helper, abstraction, cache, retry, pattern or new seam), run \`${ctx.cliCmd} search <what it does>\`: an accepted record means use what it names.`,
         `Undecided records are open questions (\`${ctx.cliCmd} list --status undecided\`); never treat one as settled in code. Recording, superseding, resolving or deprecating one goes through the ${ctx.skillName} skill.`,
         ...(below.length === 0
           ? []
@@ -330,7 +338,10 @@ export class HookEngine {
 
     const stopSig =
       stopTurnKey !== undefined && scope.sessionKey
-        ? createHash("sha256").update(`${stopTurnKey}\0${dirtyRoots.join("\0")}`).digest("hex").slice(0, 24)
+        ? createHash("sha256")
+            .update(`${stopTurnKey}\0${[...dirtyRoots].sort().join("\0")}`)
+            .digest("hex")
+            .slice(0, 24)
         : null
     if (stopSig && snapshot.lastStopBlock === stopSig) return pass
 

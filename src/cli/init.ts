@@ -6,7 +6,7 @@ import { toPosix } from "../core/paths.ts"
 import { lint, type Finding } from "../records/lint.ts"
 
 const MARKETPLACE = { name: "chochin", repo: "chikipipiki/chochin" } as const
-const INSTALL_HELP = "Install guide: https://github.com/chikipipiki/chochin#getting-started"
+const INSTALL_HELP = "Install guide: https://github.com/chikipipiki/chochin/blob/main/docs/configuration.md#getting-started"
 
 export const CONFIG_TEMPLATE = `# chochin: architecture decision records kept in this repo.
 # Every setting is optional. Each is commented out, showing its default, or an example where it has none.

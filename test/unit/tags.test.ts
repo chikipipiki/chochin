@@ -167,6 +167,19 @@ describe("tags merge", () => {
     expect(r.cli("lint").err).not.toContain("error")
   })
 
+  it("refuses without modifying ADR files when folding a generic tag into its sole keyword would leave keywords empty", () => {
+    const r = repo().write("docs/chochin/adr/one.md", record({ tags: ["code"] }))
+    expect(r.cli("tags", "add", "code", "--covers", "coding style", "--keywords", "formatting").code).toBe(0)
+    const beforeAdr = r.read("docs/chochin/adr/one.md")
+    const beforeTags = r.read("docs/chochin/tags.yaml")
+
+    const { code, err } = r.cli("tags", "merge", "code", "formatting")
+    expect(code).toBe(1)
+    expect(err).toContain('merging "code" into "formatting" would leave "formatting" with no keywords')
+    expect(r.read("docs/chochin/adr/one.md")).toBe(beforeAdr)
+    expect(r.read("docs/chochin/tags.yaml")).toBe(beforeTags)
+  })
+
   it("deduplicates repeated source tags in a record when merging", () => {
     const r = repo().write("docs/chochin/adr/dup.md", record({ tags: ["api", "api"] }))
     const { code, out } = r.cli("tags", "merge", "api", "auth")

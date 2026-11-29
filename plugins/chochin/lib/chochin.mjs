@@ -9140,7 +9140,7 @@ var require_picomatch2 = __commonJS({
 });
 
 // src/cli/index.ts
-import { realpathSync as realpathSync7, statSync as statSync6 } from "node:fs";
+import { realpathSync as realpathSync7, statSync as statSync5 } from "node:fs";
 import { resolve as resolvePath3 } from "node:path";
 import { fileURLToPath as fileURLToPath2 } from "node:url";
 import { parseArgs as parseArgs2 } from "node:util";
@@ -9323,7 +9323,7 @@ function gitGrep(root, posixPattern) {
   try {
     out = execFileSync(
       "git",
-      ["-c", "core.quotepath=false", "grep", "-n", "-I", "-E", "-z", "--", posixPattern],
+      ["-c", "core.quotepath=false", "grep", "-n", "-I", "-E", "-z", "--no-color", "--no-column", "--", posixPattern],
       {
         cwd: root,
         encoding: "utf8",
@@ -9433,8 +9433,11 @@ function locate(cwd, path) {
 function isRepoPath(value) {
   if (typeof value !== "string") return false;
   const normalized = normalizeRepoPath(value);
-  const segments = normalized.split("/");
-  return normalized !== "" && normalized !== "." && !isAbsolute2(normalized) && !segments.includes("..") && !segments.includes(".");
+  if (normalized === "" || isAbsolute2(normalized)) return false;
+  const stripped = normalized.replace(/\/+$/, "");
+  if (stripped === "") return false;
+  const segments = stripped.split("/");
+  return !segments.some((seg) => seg === "" || seg === "." || seg === "..");
 }
 var COMMENT_KEYS = ["rule", "max-lines", "near", "why-tag", "exempt"];
 function isInt(value, min) {
@@ -9569,7 +9572,7 @@ function isSkippedPath(skip, file) {
   const rel = normalizeRepoPath(file);
   if (rel === CONFIG_FILE) return true;
   return skip.some((entry) => {
-    const clean = entry.endsWith("/") ? entry.slice(0, -1) : entry;
+    const clean = entry.replace(/\/+$/, "");
     return rel === clean || rel.startsWith(`${clean}/`);
   });
 }
@@ -9625,16 +9628,35 @@ import { basename as basename2, join as join4 } from "node:path";
 
 // src/core/fs.ts
 var import_yaml2 = __toESM(require_dist(), 1);
-import { readFileSync as readFileSync2, statSync as statSync3 } from "node:fs";
+import { closeSync, fstatSync, openSync, readFileSync as readFileSync2, readSync } from "node:fs";
 var YAML_STYLE = { flowCollectionPadding: false, lineWidth: 0 };
+var BINARY_PROBE_BYTES = 8192;
 function readTextFile(absPath) {
+  let fd = null;
   try {
-    if (!statSync3(absPath).isFile()) return null;
-    const buf = readFileSync2(absPath);
-    if (buf.subarray(0, 8192).includes(0)) return null;
-    return buf.toString("utf8");
+    fd = openSync(absPath, "r");
+    if (!fstatSync(fd).isFile()) return null;
+    const probe = Buffer.allocUnsafe(BINARY_PROBE_BYTES);
+    let probeRead = 0;
+    while (probeRead < BINARY_PROBE_BYTES) {
+      const n = readSync(fd, probe, probeRead, BINARY_PROBE_BYTES - probeRead, null);
+      if (n === 0) break;
+      probeRead += n;
+    }
+    const head = probe.subarray(0, probeRead);
+    if (head.includes(0)) return null;
+    if (probeRead < BINARY_PROBE_BYTES) return head.toString("utf8");
+    const rest = readFileSync2(fd);
+    return rest.length === 0 ? head.toString("utf8") : Buffer.concat([head, rest]).toString("utf8");
   } catch {
     return null;
+  } finally {
+    if (fd !== null) {
+      try {
+        closeSync(fd);
+      } catch {
+      }
+    }
   }
 }
 function parseFrontmatter(text) {
@@ -9711,8 +9733,9 @@ function scanComments(file, content, syntax, minLines, exempt = []) {
   if (run2 >= 0) add(run2, lines.length - 1);
   return blocks;
 }
-function commentsIn(root, file, settings, skip, minLines) {
-  const syntax = isSkippedPath(skip, file) ? null : syntaxOf(file);
+function commentsIn(root, file, settings, cfg, minLines) {
+  if (normalizeRepoPath(file) === cfg.tags || isSkippedPath(cfg.skip, file)) return [];
+  const syntax = syntaxOf(file);
   if (!syntax) return [];
   const text = readTextFile(join4(root, file));
   if (text === null) return [];
@@ -9722,7 +9745,7 @@ function longComments(root, files, minLines) {
   if (files.length === 0) return [];
   const cfg = config(root);
   const settings = cfg.comments ?? COMMENT_DEFAULTS;
-  return files.flatMap((f) => commentsIn(root, f, settings, cfg.skip, minLines));
+  return files.flatMap((f) => commentsIn(root, f, settings, cfg, minLines));
 }
 function changedLines(root, ref) {
   const changed = /* @__PURE__ */ new Map();
@@ -9792,7 +9815,7 @@ function changedComments(root, ref, near = 0) {
       for (let n = from; n <= to; n++) if (lines.has(n)) return true;
       return false;
     };
-    for (const block of commentsIn(root, file, settings, cfg.skip)) {
+    for (const block of commentsIn(root, file, settings, cfg)) {
       if (touched(block.line, block.end)) blocks.push(block);
       else if (near > 0 && !isWhy(block, whyTag) && touched(block.line - near, block.end + near)) blocks.push(block);
     }
@@ -9816,7 +9839,16 @@ function formatBlock(b) {
 
 // src/hooks/state.ts
 import { createHash as createHash2 } from "node:crypto";
-import { existsSync as existsSync4, lstatSync, mkdirSync, readFileSync as readFileSync3, renameSync, rmSync, statSync as statSync4, writeFileSync } from "node:fs";
+import {
+  existsSync as existsSync4,
+  lstatSync,
+  mkdirSync,
+  readFileSync as readFileSync3,
+  renameSync,
+  rmSync,
+  statSync as statSync3,
+  writeFileSync
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join as join5, resolve as resolve2 } from "node:path";
 var LOCK_RETRY_MS = 5;
@@ -9873,27 +9905,35 @@ function normalizeState(raw) {
 function defaultStateDir() {
   const envDir = process.env.CHOCHIN_STATE_DIR;
   if (typeof envDir === "string" && envDir.length > 0) {
-    return { dir: resolve2(envDir), isDefault: false };
+    return resolve2(envDir);
   }
   const uid = typeof process.getuid === "function" ? process.getuid() : null;
-  return { dir: join5(tmpdir(), `chochin-${uid ?? "user"}`), isDefault: true };
+  return join5(tmpdir(), `chochin-${uid ?? "user"}`);
 }
 function resolveStateDir(stateDir, create) {
-  const { dir, isDefault } = stateDir !== void 0 ? { dir: stateDir, isDefault: false } : defaultStateDir();
-  if (!existsSync4(dir)) {
+  const dir = stateDir !== void 0 ? stateDir : defaultStateDir();
+  const getuid = typeof process.getuid === "function" ? process.getuid.bind(process) : null;
+  let st;
+  try {
+    st = getuid ? lstatSync(dir) : statSync3(dir);
+  } catch (err) {
+    if (getErrnoCode(err) !== "ENOENT") throw err;
     if (!create) return null;
     mkdirSync(dir, { recursive: true, mode: 448 });
+    st = getuid ? lstatSync(dir) : statSync3(dir);
   }
-  if (isDefault && typeof process.getuid === "function") {
-    const st = lstatSync(dir);
-    if (!st.isDirectory() || st.uid !== process.getuid() || (st.mode & 18) !== 0) {
+  if (getuid) {
+    if (st.isSymbolicLink()) {
       throw new Error(`chochin: refusing to use unsafe state directory ${dir}`);
     }
-  } else {
-    const st = statSync4(dir);
     if (!st.isDirectory()) {
       throw new Error(`chochin: state directory path is not a directory: ${dir}`);
     }
+    if (st.uid !== getuid() || (st.mode & 18) !== 0) {
+      throw new Error(`chochin: refusing to use unsafe state directory ${dir}`);
+    }
+  } else if (!st.isDirectory()) {
+    throw new Error(`chochin: state directory path is not a directory: ${dir}`);
   }
   return dir;
 }
@@ -9905,13 +9945,13 @@ function acquireLock(lockDir) {
   const deadline = Date.now() + LOCK_TIMEOUT_MS;
   for (; ; ) {
     try {
-      mkdirSync(lockDir);
+      mkdirSync(lockDir, { mode: 448 });
       return;
     } catch (err) {
       if (getErrnoCode(err) !== "EEXIST") throw err;
     }
     try {
-      const st = statSync4(lockDir);
+      const st = statSync3(lockDir);
       if (Date.now() - st.mtimeMs > STALE_LOCK_MS) {
         const stale = `${lockDir}.stale.${process.pid}.${Date.now()}.${Math.random().toString(36).slice(2, 8)}`;
         renameSync(lockDir, stale);
@@ -10421,19 +10461,30 @@ var Vocabulary = class _Vocabulary {
   assertWritable() {
     this.requireDoc();
   }
-  /** Folds `from`'s keywords and name into `into` in `tags.yaml` (renaming when `into` is new). */
-  mergeEntry(from, into) {
+  /** Validates and computes folded keywords for merging `from` into `into` without mutating state. */
+  planMerge(from, into) {
     if (from === into) throw new CliError("a tag can't be merged into itself", 2);
     if (!SLUG_RE.test(into)) throw new CliError(`"${into}" is not a valid tag (lowercase words joined by -)`, 1);
     const source = this.tags.get(from);
     if (!source) throw new CliError(this.unknownTagMessage(from), 1);
     const target = this.tags.get(into);
-    const { doc, map } = this.requireDoc();
     const folded = [
       ...target?.keywords ?? [],
       ...source.keywords,
       ...GENERIC_WORDS.has(from) ? [] : [from]
     ].filter((k, i, all) => k !== into && all.indexOf(k) === i);
+    if (folded.length === 0) {
+      throw new CliError(
+        `merging "${from}" into "${into}" would leave "${into}" with no keywords; add another keyword to "${from}" first`,
+        1
+      );
+    }
+    return { source, target, folded };
+  }
+  /** Folds `from`'s keywords and name into `into` in `tags.yaml` (renaming when `into` is new). */
+  mergeEntry(from, into) {
+    const { source, target, folded } = this.planMerge(from, into);
+    const { doc, map } = this.requireDoc();
     const merged = { name: into, covers: target?.covers ?? source.covers, keywords: folded };
     map.delete(from);
     if (target) map.delete(into);
@@ -10929,7 +10980,7 @@ ${isoDate(opts.today ?? /* @__PURE__ */ new Date())}: ${reason}
     if (from === into) throw new CliError("a tag can't be merged into itself", 2);
     if (!SLUG_RE.test(into)) throw new CliError(`"${into}" is not a valid tag (lowercase words joined by -)`, 1);
     const vocab = Vocabulary.load(this.root);
-    if (!vocab.has(from)) throw new CliError(vocab.unknownTagMessage(from), 1);
+    vocab.planMerge(from, into);
     const records = this.loadAll().filter((r) => r.tags.includes(from));
     const broken = records.filter((r) => !r.doc || r.doc.errors.length > 0);
     if (broken.length > 0) {
@@ -11149,7 +11200,7 @@ var LintStopCheck = class {
 };
 
 // src/hooks/shell.ts
-import { statSync as statSync5 } from "node:fs";
+import { statSync as statSync4 } from "node:fs";
 import { resolve as resolve3 } from "node:path";
 var SLUG_SUBCOMMANDS = /* @__PURE__ */ new Set(["show", "set", "resolve", "supersede", "deprecate", "refs", "new"]);
 var VALUE_FLAGS = /* @__PURE__ */ new Set(["-C", "--status", "--supersedes", "--tags", "--scope", "--exemplar", "--reason"]);
@@ -11473,7 +11524,7 @@ function parseShellCommand(command, cwd, opts = {}) {
       if (target && !target.startsWith("~")) {
         const abs = resolve3(base, target);
         try {
-          if (statSync5(abs).isDirectory()) base = abs;
+          if (statSync4(abs).isDirectory()) base = abs;
         } catch {
         }
       }
@@ -11498,7 +11549,7 @@ function parseShellCommand(command, cwd, opts = {}) {
       if (!tok || tok.startsWith("-") || isChochinExecutable(tok)) continue;
       const abs = resolve3(base, tok);
       try {
-        if (statSync5(abs).isFile() && !seenFiles.has(abs)) {
+        if (statSync4(abs).isFile() && !seenFiles.has(abs)) {
           seenFiles.add(abs);
           files.push(abs);
         }
@@ -12008,6 +12059,13 @@ function locateRepos(workspaceDirs) {
 }
 
 // src/hooks/engine.ts
+function safeRecordsDir(root) {
+  try {
+    return readConfig(root).config.records;
+  } catch {
+    return DEFAULT_RECORDS;
+  }
+}
 var HookEngine = class {
   store;
   sources;
@@ -12024,13 +12082,13 @@ var HookEngine = class {
     if (isCompact) this.store.clearAgent(scope.agentKey);
     const repos = locateRepos(workspaceDirs);
     if (repos.length === 0) return null;
-    const listed = (labelled) => labelled.map(({ root, label }) => `  ${label}: records in ${readConfig(root).config.records}/`);
+    const listed = (labelled) => labelled.map(({ root, label }) => `  ${label}: records in ${safeRecordsDir(root)}/`);
     const inOne = `Before introducing a mechanism in one (a helper, abstraction, cache, retry, pattern or new seam), run \`${ctx.cliCmd} -C <repo> search <what it does>\`: an accepted record means use what it names. Undecided records are open questions (\`${ctx.cliCmd} -C <repo> list --status undecided\`); never treat one as settled in code. Recording, superseding, resolving or deprecating one goes through the ${ctx.skillName} skill.`;
     if (repos[0].label === null) {
       const { root } = repos[0];
       const below = repos.slice(1);
       return [
-        `This repo keeps its architecture decisions as records in ${readConfig(root).config.records}/ (chochin). Applicable records and path-scoped rules are briefed automatically as you read or edit files. Before introducing a mechanism (a helper, abstraction, cache, retry, pattern or new seam), run \`${ctx.cliCmd} search <what it does>\`: an accepted record means use what it names.`,
+        `This repo keeps its architecture decisions as records in ${safeRecordsDir(root)}/ (chochin). Applicable records and path-scoped rules are briefed automatically as you read or edit files. Before introducing a mechanism (a helper, abstraction, cache, retry, pattern or new seam), run \`${ctx.cliCmd} search <what it does>\`: an accepted record means use what it names.`,
         `Undecided records are open questions (\`${ctx.cliCmd} list --status undecided\`); never treat one as settled in code. Recording, superseding, resolving or deprecating one goes through the ${ctx.skillName} skill.`,
         ...below.length === 0 ? [] : ["The repos below it keep their own records, for their own files (chochin):", ...listed(below), inOne],
         `Commands that read the records (\`${ctx.cliCmd} help\` lists every command):`,
@@ -12221,7 +12279,7 @@ var HookEngine = class {
       }
       return pass;
     }
-    const stopSig = stopTurnKey !== void 0 && scope.sessionKey ? createHash4("sha256").update(`${stopTurnKey}\0${dirtyRoots.join("\0")}`).digest("hex").slice(0, 24) : null;
+    const stopSig = stopTurnKey !== void 0 && scope.sessionKey ? createHash4("sha256").update(`${stopTurnKey}\0${[...dirtyRoots].sort().join("\0")}`).digest("hex").slice(0, 24) : null;
     if (stopSig && snapshot.lastStopBlock === stopSig) return pass;
     const snapshotFlagged = new Set(snapshot.flagged);
     const prepared = [];
@@ -12589,7 +12647,7 @@ import { parseArgs } from "node:util";
 import { existsSync as existsSync11, mkdirSync as mkdirSync4, writeFileSync as writeFileSync4 } from "node:fs";
 import { dirname as dirname4, join as join14, relative as relative5 } from "node:path";
 var MARKETPLACE = { name: "chochin", repo: "chikipipiki/chochin" };
-var INSTALL_HELP = "Install guide: https://github.com/chikipipiki/chochin#getting-started";
+var INSTALL_HELP = "Install guide: https://github.com/chikipipiki/chochin/blob/main/docs/configuration.md#getting-started";
 var CONFIG_TEMPLATE = `# chochin: architecture decision records kept in this repo.
 # Every setting is optional. Each is commented out, showing its default, or an example where it has none.
 
@@ -13048,7 +13106,7 @@ function errorMessage(err) {
 }
 function isExistingDirectory(path) {
   try {
-    return statSync6(path).isDirectory();
+    return statSync5(path).isDirectory();
   } catch {
     return false;
   }

@@ -4,6 +4,7 @@ import { join } from "node:path"
 import { afterEach, describe, expect, it } from "vitest"
 import { run } from "../../src/cli/index.ts"
 import { locate, readConfig } from "../../src/core/config.ts"
+import { readTextFile } from "../../src/core/fs.ts"
 import { ClaudeAdapter, type ClaudeHookInput } from "../../src/hooks/adapters/claude.ts"
 import type { StopDecision } from "../../src/hooks/engine.ts"
 import { lint } from "../../src/records/lint.ts"
@@ -132,6 +133,19 @@ describe(".chochin.yaml", () => {
     ])
   })
 
+  it("readConfig rejects repeated interior slashes and skip entries with repeated trailing slashes still skip files", () => {
+    const r = repo().write(".chochin.yaml", "records: docs//chochin/adr\ntags: docs//chochin/tags.yaml\n")
+    expect(readConfig(r.root).errors).toEqual([
+      "records must be a path inside the repo",
+      "tags must be a file path inside the repo",
+    ])
+
+    const r2 = repo()
+      .write(".chochin.yaml", 'skip: ["gen//"]\n')
+      .write("gen/a.ts", "// ADR ghost: why\n")
+    expect(lintErrors(r2)).toEqual([])
+  })
+
   it("lint reports every broken setting, and nothing else until they're fixed", () => {
     const r = repo()
       .write(".chochin.yaml", "records: ../x\ncomments:\n  rule: missing.md\nskip: gen\ncolour: blue\n")
@@ -159,13 +173,14 @@ describe(".chochin.yaml", () => {
     expect(r.cli("comments").out).not.toContain("gen/a.ts")
   })
 
-  it("chochin's own files (.chochin.yaml and sibling tags.yaml) are skipped by marker scanning", () => {
+  it("chochin's own files (.chochin.yaml and sibling tags.yaml) are skipped by marker and comment scanning", () => {
     const r = repo()
       .write(".chochin.yaml", "# one\n# two\n# three\ncomments:\n")
-      .write("docs/chochin/tags.yaml", `${TAGS}# ADR ghost: example\n`)
+      .write("docs/chochin/tags.yaml", `# one\n# two\n# three\n${TAGS}# ADR ghost: example\n`)
     expect(lintErrors(r)).toEqual([])
     const out = r.cli("comments").out
     expect(out).not.toContain(".chochin.yaml")
+    expect(out).not.toContain("docs/chochin/tags.yaml")
   })
 
   it("`marker` sets the word pointers use", () => {
@@ -293,5 +308,24 @@ describe("commands that take paths", () => {
     expect(locate(outside, "/nonexistent-chochin-root-xyz/sub/file.ts")).toBeNull()
     const r = repo().write("..env", "SECRET=1\n")
     expect(locate(r.root, "..env")).toEqual({ root: r.root, rel: "..env" })
+  })
+})
+
+describe("readTextFile", () => {
+  it("handles empty files, >8KB UTF-8 files straddling the probe boundary, binaries, directories, and dangling symlinks", () => {
+    const r = repo()
+      .write("empty.txt", "")
+      .write("small.txt", "hello")
+      .write("large-utf8.txt", `${"a".repeat(8191)}提灯${"b".repeat(100)}`)
+      .write("binary.bin", Buffer.concat([Buffer.from("abc\0def"), Buffer.alloc(16_384, 65)]))
+    const dangling = join(r.root, "dangling.txt")
+    symlinkSync(join(r.root, "does-not-exist.txt"), dangling)
+
+    expect(readTextFile(join(r.root, "empty.txt"))).toBe("")
+    expect(readTextFile(join(r.root, "small.txt"))).toBe("hello")
+    expect(readTextFile(join(r.root, "large-utf8.txt"))).toBe(`${"a".repeat(8191)}提灯${"b".repeat(100)}`)
+    expect(readTextFile(join(r.root, "binary.bin"))).toBeNull()
+    expect(readTextFile(join(r.root, "src"))).toBeNull()
+    expect(readTextFile(dangling)).toBeNull()
   })
 })

@@ -97,14 +97,11 @@ export function locate(cwd: string, path: string): LocatedPath | null {
 function isRepoPath(value: unknown): value is string {
   if (typeof value !== "string") return false
   const normalized = normalizeRepoPath(value)
-  const segments = normalized.split("/")
-  return (
-    normalized !== "" &&
-    normalized !== "." &&
-    !isAbsolute(normalized) &&
-    !segments.includes("..") &&
-    !segments.includes(".")
-  )
+  if (normalized === "" || isAbsolute(normalized)) return false
+  const stripped = normalized.replace(/\/+$/, "")
+  if (stripped === "") return false
+  const segments = stripped.split("/")
+  return !segments.some((seg) => seg === "" || seg === "." || seg === "..")
 }
 
 const COMMENT_KEYS = ["rule", "max-lines", "near", "why-tag", "exempt"] as const
@@ -268,14 +265,7 @@ export function isSkippedPath(skip: readonly string[], file: string): boolean {
   const rel = normalizeRepoPath(file)
   if (rel === CONFIG_FILE) return true
   return skip.some((entry) => {
-    const clean = entry.endsWith("/") ? entry.slice(0, -1) : entry
+    const clean = entry.replace(/\/+$/, "")
     return rel === clean || rel.startsWith(`${clean}/`)
   })
-}
-
-/**
- * Whether chochin skips a repo-relative file for marker and comment scanning.
- */
-export function isSkipped(root: string, file: string): boolean {
-  return isSkippedPath(config(root).skip, file)
 }

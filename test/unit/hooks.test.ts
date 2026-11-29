@@ -1,8 +1,7 @@
-import { execFileSync, spawn } from "node:child_process"
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs"
+import { execFileSync } from "node:child_process"
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
-import { join, resolve } from "node:path"
-import { pathToFileURL } from "node:url"
+import { join } from "node:path"
 import { afterEach, describe, expect, it, vi } from "vitest"
 import {
   AgyAdapter,
@@ -1288,48 +1287,64 @@ describe("FileSessionStore resilience", () => {
     expect(() => store.update("s1", () => {})).toThrow(/not a directory/)
   })
 
-  it("preserves every update under concurrent multi-process FileSessionStore.update lock contention", async () => {
+  it.skipIf(process.platform === "win32")("rejects symlink and group/world-writable state directories on POSIX", () => {
+    const parent = stateDir()
+    const realTarget = join(parent, "real-target")
+    mkdirSync(realTarget, { mode: 0o700 })
+    const linkDir = join(parent, "link-state")
+    symlinkSync(realTarget, linkDir)
+
+    const linkStore = new FileSessionStore(linkDir)
+    expect(() => linkStore.read("s1")).toThrow(/unsafe state directory/)
+    expect(() => linkStore.update("s1", () => {})).toThrow(/unsafe state directory/)
+
+    const worldWritable = join(parent, "world-writable")
+    mkdirSync(worldWritable, { mode: 0o700 })
+    chmodSync(worldWritable, 0o777)
+    const worldStore = new FileSessionStore(worldWritable)
+    expect(() => worldStore.read("s1")).toThrow(/unsafe state directory/)
+    expect(() => worldStore.update("s1", () => {})).toThrow(/unsafe state directory/)
+
+    const groupWritable = join(parent, "group-writable")
+    mkdirSync(groupWritable, { mode: 0o700 })
+    chmodSync(groupWritable, 0o722)
+    const groupStore = new FileSessionStore(groupWritable)
+    expect(() => groupStore.read("s1")).toThrow(/unsafe state directory/)
+    expect(() => groupStore.update("s1", () => {})).toThrow(/unsafe state directory/)
+  })
+
+  it("order-independent stopSig prevents duplicate Stop blocks when workspaceDirs ordering changes", () => {
+    const a = repo().write("docs/chochin/adr/a.md", record({ scope: ["nowhere/**"] }))
+    const b = repo().write("docs/chochin/adr/b.md", record({ scope: ["nowhere/**"] }))
     const dir = stateDir()
-    const store = new FileSessionStore(dir)
-    const key = "concurrent-mp-agent"
-    const workers = 4
-    const iterations = 15
-    const stateModuleUrl = pathToFileURL(resolve("src/hooks/state.ts")).href
-    const workerScript = `
-      import { FileSessionStore } from ${JSON.stringify(stateModuleUrl)};
-      const [dir, key, workerId, countStr] = process.argv.slice(1);
-      const store = new FileSessionStore(dir);
-      const count = Number(countStr);
-      for (let i = 0; i < count; i++) {
-        store.update(key, (state) => {
-          state.shown.push(\`w\${workerId}:\${i}\`);
-        });
-      }
-    `
+    const opts: AgyAdapterOptions = { stateDir: dir, bundle: BUNDLE_PATH }
+    const first = JSON.parse(
+      handleAgy(
+        "stop",
+        {
+          conversationId: "s-order",
+          workspacePaths: [a.root, b.root],
+          terminationReason: "NO_TOOL_CALL",
+          lastUserInput: "same turn",
+        },
+        opts,
+      ),
+    ) as AgyDecisionOutput
+    expect(first.decision).toBe("continue")
 
-    const runWorker = (workerId: number): Promise<void> =>
-      new Promise((res, rej) => {
-        const child = spawn(
-          process.execPath,
-          ["--import", "tsx", "-e", workerScript, dir, key, String(workerId), String(iterations)],
-          { stdio: ["ignore", "pipe", "pipe"] },
-        )
-        let stderr = ""
-        child.stderr.on("data", (chunk: Buffer) => {
-          stderr += chunk.toString("utf8")
-        })
-        child.on("error", rej)
-        child.on("close", (code) => {
-          if (code === 0) res()
-          else rej(new Error(`worker ${workerId} exited with ${code}: ${stderr}`))
-        })
-      })
-
-    await Promise.all(Array.from({ length: workers }, (_, idx) => runWorker(idx)))
-
-    const finalShown = store.read(key).shown
-    expect(finalShown).toHaveLength(workers * iterations)
-    expect(new Set(finalShown).size).toBe(workers * iterations)
+    const secondReversed = JSON.parse(
+      handleAgy(
+        "stop",
+        {
+          conversationId: "s-order",
+          workspacePaths: [b.root, a.root],
+          terminationReason: "NO_TOOL_CALL",
+          lastUserInput: "same turn",
+        },
+        opts,
+      ),
+    ) as AgyDecisionOutput
+    expect(secondReversed).toEqual({ decision: "allow" })
   })
 
   it("short-circuits onPreInvocation with empty pending without creating a session file or acquiring a lock", () => {

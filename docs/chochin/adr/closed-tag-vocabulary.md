@@ -26,7 +26,7 @@ Every record carries 1–3 tags from `tags.yaml` (each declaring `covers` and `k
 ## Why
 
 - Tag keywords provide a deterministic, offline synonym bridge with zero external dependencies or model calls.
-- Sharing stemming across `search` and `suggestTags` eliminates mismatches where inflected prose (`retries`, `batched`) matched search but failed tag suggestion.
+- Sharing stemming across `search` and `Vocabulary.suggest` eliminates mismatches where inflected prose (`retries`, `batched`) matched search but failed tag suggestion.
 - Whole-word stemming with camelCase splitting prevents false substring hits (`log` matching `dialog`) while finding mechanisms named in `## Reuse` (like `withSession`).
 - Warning rather than refusing on `chochin set --tags` when prose lacks a tag's current keywords avoids blocking valid tagging while still prompting vocabulary growth.
 - Rejected: freeform tags or vector embeddings — freeform tags drift quickly, and embeddings violate zero-install Node 18+ portability.
