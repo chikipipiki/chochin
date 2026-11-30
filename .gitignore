@@ -2,3 +2,5 @@ plans/
 docs/assets/
 node_modules/
 .DS_Store
+benchmarks/.work/
+benchmarks/results/raw/
