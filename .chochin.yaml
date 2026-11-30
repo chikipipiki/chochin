@@ -9,7 +9,7 @@
 marker: CHOCHIN
 
 # Folders or files whose markers and comments chochin ignores, such as generated code.
-skip: [test/, plugins/chochin/lib/chochin.mjs]
+skip: [test/, plugins/chochin/lib/chochin.mjs, benchmarks/]
 
 # The long-comment check at the end of an agent's turn; the block being present turns it on.
 comments:

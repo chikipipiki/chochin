@@ -427,22 +427,22 @@ describe("session-start hook (claude)", () => {
     expect(sessionText(stateDir())).toBeNull()
   })
 
-  it("inside an ADR repo, says where the records are without a noisy undecided count", () => {
+  it("inside an ADR repo, says where the records are and discourages pre-fetching the full list", () => {
     const r = repo()
       .write("decisions/q.md", record({ status: "undecided" }))
       .write(".chochin.yaml", "records: decisions\n")
     const line = sessionText(join(r.root, "src")) ?? ""
     expect(line).toContain("records in decisions/ (chochin)")
-    expect(line).toContain("run `chochin search <what it does>`")
-    expect(line).toContain("Undecided records are open questions (`chochin list --status undecided`)")
+    expect(line).toContain("do not list or pre-read all records up front")
+    expect(line).toContain("`chochin search <topic>`")
+    expect(line).not.toContain("chochin list")
     expect(line).not.toMatch(/open question\(s\)|\(1 now:/)
   })
 
-  it("ends with the read commands as `chochin help` describes them, so a new command needs no doc edit", () => {
+  it("ends with targeted read commands as `chochin help` describes them (excluding bare list)", () => {
     const line = sessionText(repo().root) ?? ""
-    const help = line.slice(line.indexOf("Commands that read the records (`chochin help` lists every command):"))
+    const help = line.slice(line.indexOf("Targeted read commands (`chochin help` lists every command):"))
     for (const command of [
-      "list [--tag t]",
       "search <text>",
       "for <path>...",
       "for --diff <ref>",
@@ -451,6 +451,7 @@ describe("session-start hook (claude)", () => {
     ]) {
       expect(help).toContain(`  chochin ${command}`)
     }
+    expect(help).not.toContain("chochin list")
     expect(help).not.toContain("--markdown")
     expect(help).not.toContain("chochin new <slug>")
   })
@@ -474,7 +475,7 @@ describe("session-start hook (claude)", () => {
     const context = repo()
     symlinkSync(repo().write("docs/chochin/adr/q.md", record({ status: "undecided" })).root, join(context.root, "web"))
     const line = sessionText(context.root) ?? ""
-    expect(line).toContain("run `chochin search <what it does>`")
+    expect(line).toContain("`chochin search <topic>`")
     expect(line.split("\n").slice(2, 4)).toEqual([
       "The repos below it keep their own records, for their own files (chochin):",
       "  web: records in docs/chochin/adr/",
@@ -621,7 +622,7 @@ describe("Antigravity (agy) adapter & deferred delivery", () => {
       expect(locateRepos([r.root, join(r.root, "src")])).toEqual([{ root: r.root, label: null }])
       const text = injectedText(raw)
       expect(text).toContain("This repo keeps its architecture decisions as records in docs/chochin/adr/ (chochin).")
-      expect(text).toContain("node '/Users/dev/it'\\''s/plugins/chochin/lib/chochin.mjs' search <what it does>")
+      expect(text).toContain("node '/Users/dev/it'\\''s/plugins/chochin/lib/chochin.mjs' search <topic>")
       expect(text).toContain("maintain skill")
       expect(text).not.toContain("chochin:maintain")
     })

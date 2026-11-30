@@ -47,7 +47,7 @@ export const USAGE = `Usage: chochin [-C <dir>] <command>
 (or a plural, -ed or -ing form of one) also finds that tag's records, counting like a Decision hit. search then names the
 terms that found no tag: add one to a tag once it led you to a record another way.`
 
-const READ_COMMANDS: readonly string[] = ["list", "search", "for", "show", "refs"]
+const READ_COMMANDS: readonly string[] = ["search", "for", "show", "refs"]
 
 /**
  * Extracts read-command entries from USAGE formatted with `cliCmd` for SessionStart briefings.

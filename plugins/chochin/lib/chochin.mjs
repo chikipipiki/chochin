@@ -9203,7 +9203,7 @@ var USAGE = `Usage: chochin [-C <dir>] <command>
 --tag matches records with any of the given tags. A search term that is a tag or one of its keywords
 (or a plural, -ed or -ing form of one) also finds that tag's records, counting like a Decision hit. search then names the
 terms that found no tag: add one to a tag once it led you to a record another way.`;
-var READ_COMMANDS = ["list", "search", "for", "show", "refs"];
+var READ_COMMANDS = ["search", "for", "show", "refs"];
 function readCommands(cliCmd = "chochin") {
   const entries = [];
   for (const line of USAGE.split("\n")) {
@@ -12083,15 +12083,15 @@ var HookEngine = class {
     const repos = locateRepos(workspaceDirs);
     if (repos.length === 0) return null;
     const listed = (labelled) => labelled.map(({ root, label }) => `  ${label}: records in ${safeRecordsDir(root)}/`);
-    const inOne = `Before introducing a mechanism in one (a helper, abstraction, cache, retry, pattern or new seam), run \`${ctx.cliCmd} -C <repo> search <what it does>\`: an accepted record means use what it names. Undecided records are open questions (\`${ctx.cliCmd} -C <repo> list --status undecided\`); never treat one as settled in code. Recording, superseding, resolving or deprecating one goes through the ${ctx.skillName} skill.`;
+    const inOne = `Proceed normally with the user's task \u2014 hooks automatically brief you on applicable ADRs and scoped rules as you read or edit files; do not list or pre-read all records up front. Only query proactively with \`${ctx.cliCmd} -C <repo> search <topic>\` before introducing a new mechanism or pattern outside files you have opened (an accepted record means follow it; an undecided record is an open question \u2014 never treat it as settled). Recording, superseding, resolving, or deprecating ADRs goes through the ${ctx.skillName} skill.`;
     if (repos[0].label === null) {
       const { root } = repos[0];
       const below = repos.slice(1);
       return [
-        `This repo keeps its architecture decisions as records in ${safeRecordsDir(root)}/ (chochin). Applicable records and path-scoped rules are briefed automatically as you read or edit files. Before introducing a mechanism (a helper, abstraction, cache, retry, pattern or new seam), run \`${ctx.cliCmd} search <what it does>\`: an accepted record means use what it names.`,
-        `Undecided records are open questions (\`${ctx.cliCmd} list --status undecided\`); never treat one as settled in code. Recording, superseding, resolving or deprecating one goes through the ${ctx.skillName} skill.`,
+        `This repo keeps its architecture decisions as records in ${safeRecordsDir(root)}/ (chochin). Proceed normally with the user's task \u2014 hooks automatically brief you on applicable ADRs and scoped rules as you read or edit files; do not list or pre-read all records up front.`,
+        `Only query proactively with \`${ctx.cliCmd} search <topic>\` before introducing a new mechanism or pattern outside files you have opened (an accepted record means follow it; an undecided record is an open question \u2014 never treat it as settled). Recording, superseding, resolving, or deprecating ADRs goes through the ${ctx.skillName} skill.`,
         ...below.length === 0 ? [] : ["The repos below it keep their own records, for their own files (chochin):", ...listed(below), inOne],
-        `Commands that read the records (\`${ctx.cliCmd} help\` lists every command):`,
+        `Targeted read commands (\`${ctx.cliCmd} help\` lists every command):`,
         ...readCommands(ctx.cliCmd)
       ].join("\n");
     }
@@ -12099,7 +12099,7 @@ var HookEngine = class {
       "These repos keep their architecture decisions as records (chochin). Applicable records and path-scoped rules are briefed automatically as you read or edit files:",
       ...listed(repos),
       inOne,
-      `Commands that read the records, run as \`${ctx.cliCmd} -C <repo> <command>\` (\`${ctx.cliCmd} help\` lists every command):`,
+      `Targeted read commands, run as \`${ctx.cliCmd} -C <repo> <command>\` (\`${ctx.cliCmd} help\` lists every command):`,
       ...readCommands(`${ctx.cliCmd} -C <repo>`)
     ].join("\n");
   }
