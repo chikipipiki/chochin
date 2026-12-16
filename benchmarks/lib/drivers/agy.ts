@@ -1,5 +1,5 @@
 import { spawn } from 'node:child_process'
-import { mkdirSync, writeFileSync } from 'node:fs'
+import { createWriteStream, mkdirSync } from 'node:fs'
 import path from 'node:path'
 import type { AgentDriver, DriverRunOptions, DriverRunResult } from '../types.ts'
 
@@ -137,6 +137,9 @@ export class AgyDriver implements AgentDriver {
     if (opts.model) args.push('--model', opts.model)
     if (opts.effort) args.push('--effort', opts.effort)
 
+    mkdirSync(path.dirname(opts.rawLogPath), { recursive: true })
+    const logStream = createWriteStream(opts.rawLogPath, { encoding: 'utf8' })
+
     const started = Date.now()
     const { stdout, stderr, exitCode, timedOut } = await new Promise<{
       stdout: string
@@ -153,7 +156,10 @@ export class AgyDriver implements AgentDriver {
       const errChunks: Buffer[] = []
       let hitTimeout = false
 
-      child.stdout.on('data', (chunk: Buffer) => outChunks.push(chunk))
+      child.stdout.on('data', (chunk: Buffer) => {
+        outChunks.push(chunk)
+        logStream.write(chunk)
+      })
       child.stderr.on('data', (chunk: Buffer) => errChunks.push(chunk))
 
       const killTimer = hasTimeout
@@ -187,9 +193,10 @@ export class AgyDriver implements AgentDriver {
     })
     const durationMs = Date.now() - started
 
-    mkdirSync(path.dirname(opts.rawLogPath), { recursive: true })
-    const rawOut = [stdout, stderr ? `\n--- STDERR ---\n${stderr}` : ''].join('')
-    writeFileSync(opts.rawLogPath, rawOut, 'utf8')
+    if (stderr) {
+      logStream.write(`\n--- STDERR ---\n${stderr}`)
+    }
+    await new Promise<void>((res) => logStream.end(res))
 
     const parsed = parseAgyStreamJson(stdout)
     const printTimedOut =
@@ -199,6 +206,10 @@ export class AgyDriver implements AgentDriver {
       : parsed.resultStatus === 'ERROR' || (exitCode !== null && exitCode !== 0)
         ? 'error'
         : 'ok'
+    const processedPromptTokens =
+      parsed.inputTokens !== undefined || parsed.cachedTokens !== undefined
+        ? (parsed.inputTokens ?? 0) + (parsed.cachedTokens ?? 0)
+        : undefined
 
     return {
       rawLogPath: opts.rawLogPath,
@@ -213,6 +224,7 @@ export class AgyDriver implements AgentDriver {
         outputTokens: parsed.outputTokens,
         thinkingTokens: parsed.thinkingTokens,
         cachedTokens: parsed.cachedTokens,
+        processedPromptTokens,
         totalTokens: parsed.totalTokens,
         turns: parsed.turns || undefined,
         toolCalls: parsed.toolCalls || undefined,

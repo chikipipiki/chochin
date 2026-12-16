@@ -25,6 +25,7 @@ import {
   prepareWorkspace,
 } from '../lib/workspace.ts'
 import { HONO_TASKS } from '../suites/hono/tasks/index.ts'
+import { HONO_V2_TASKS } from '../suites/hono-v2/tasks/index.ts'
 
 const DRIVERS: Record<string, () => AgentDriver> = {
   agy: () => new AgyDriver(),
@@ -32,9 +33,10 @@ const DRIVERS: Record<string, () => AgentDriver> = {
 
 const SUITE_TASKS: Record<string, TaskSpec[]> = {
   hono: HONO_TASKS,
+  'hono-v2': HONO_V2_TASKS,
 }
 
-const ARM_ORDER: Record<Arm, number> = { baseline: 0, monolithic: 1, chochin: 2 }
+const ARM_ORDER: Record<Arm, number> = { baseline: 0, 'docs-tree': 1, monolithic: 2, chochin: 3 }
 
 function flag(args: string[], name: string): string | undefined {
   const idx = args.indexOf(`--${name}`)
@@ -124,12 +126,15 @@ async function main(): Promise<void> {
     process.exit(1)
   }
 
-  const validArms: Arm[] = ['baseline', 'monolithic', 'chochin']
+  const validArms: Arm[] = ['baseline', 'docs-tree', 'monolithic', 'chochin']
+  const defaultArms: Arm[] = suite.docsTreeDir
+    ? ['baseline', 'docs-tree', 'chochin']
+    : ['baseline', 'monolithic', 'chochin']
   const armFilter = flag(args, 'arms')?.split(',').map((s) => s.trim()) as Arm[] | undefined
-  const arms = armFilter?.length ? armFilter : validArms
+  const arms = armFilter?.length ? armFilter : defaultArms
   for (const arm of arms) {
     if (!validArms.includes(arm)) {
-      console.error(`Invalid arm: ${arm} (expected baseline|monolithic|chochin)`)
+      console.error(`Invalid arm: ${arm} (expected baseline|docs-tree|monolithic|chochin)`)
       process.exit(1)
     }
   }
@@ -185,6 +190,7 @@ async function main(): Promise<void> {
       sourceRepo,
       runId,
       arm,
+      commitOverride: task.baseCommit,
       pluginSource,
     })
 
@@ -192,14 +198,18 @@ async function main(): Promise<void> {
       if (dryRun) {
         const hasChochinYaml = existsSync(path.join(ws.workDir, '.chochin.yaml'))
         const hasAgentsMd = existsSync(path.join(ws.workDir, 'AGENTS.md'))
+        const hasArchMd = existsSync(path.join(ws.workDir, 'docs', 'architecture.md'))
         console.log(
-          `  workspace ready: .chochin.yaml=${hasChochinYaml} AGENTS.md=${hasAgentsMd} upfrontEst=${ws.upfrontContextTokensEstimate}tok`
+          `  workspace ready (${(task.baseCommit ?? suite.commit).slice(0, 10)}): .chochin.yaml=${hasChochinYaml} AGENTS.md=${hasAgentsMd} docs/architecture.md=${hasArchMd} upfrontEst=${ws.upfrontContextTokensEstimate}tok`
         )
         if (arm !== 'chochin' && hasChochinYaml) {
           throw new Error(`Arm ${arm} must NOT have .chochin.yaml`)
         }
         if (arm === 'monolithic' && !hasAgentsMd) {
           throw new Error('Arm monolithic must have AGENTS.md')
+        }
+        if (arm === 'docs-tree' && (!hasAgentsMd || !hasArchMd)) {
+          throw new Error('Arm docs-tree must have AGENTS.md and docs/architecture.md')
         }
         if (arm === 'chochin') {
           if (!hasChochinYaml || !ws.stateDir) {
@@ -214,10 +224,55 @@ async function main(): Promise<void> {
           }
         }
         const diff = collectWorkspaceDiff(ws.workDir)
-        const grade = gradeWorkspace({ chochinRoot, workDir: ws.workDir, diff, task })
+        const grade = gradeWorkspace({ chochinRoot, suiteDir, workDir: ws.workDir, diff, task })
         console.log(
           `  clean-checkout grader sanity: func=${grade.functionalPassed}/${grade.functionalTotal} adr=${grade.adrPassed}/${grade.adrTotal}`
         )
+        if (task.mergedCommit && arm === arms[0]) {
+          if (grade.functionalPassed > 0) {
+            throw new Error(
+              `Task ${task.id} functional check passed on clean baseCommit ${task.baseCommit} — held-out tests must fail before fix!`
+            )
+          }
+          // Verify oracle: checkout mergedCommit, compute diff vs baseCommit, and assert 100% pass!
+          const oracleCheckout = spawnSync('git', ['-C', ws.workDir, 'checkout', '--quiet', '--force', task.mergedCommit], {
+            encoding: 'utf8',
+          })
+          if (oracleCheckout.status !== 0) {
+            throw new Error(`Failed to checkout oracle mergedCommit ${task.mergedCommit}: ${oracleCheckout.stderr}`)
+          }
+          const changedOut = spawnSync(
+            'git',
+            ['-C', ws.workDir, 'diff', '--name-only', `${task.baseCommit ?? suite.commit}..${task.mergedCommit}`],
+            { encoding: 'utf8' }
+          )
+          const oracleFiles = (changedOut.stdout ?? '').split('\n').map((s) => s.trim()).filter(Boolean)
+          const oracleDiff = {
+            changedFiles: oracleFiles,
+            addedFiles: [],
+            allTouchedFiles: oracleFiles,
+            diffText: '',
+          }
+          const oracleGrade = gradeWorkspace({
+            chochinRoot,
+            suiteDir,
+            workDir: ws.workDir,
+            diff: oracleDiff,
+            task,
+          })
+          console.log(
+            `  oracle (${task.mergedCommit.slice(0, 10)}) grader sanity: func=${oracleGrade.functionalPassed}/${oracleGrade.functionalTotal} adr=${oracleGrade.adrPassed}/${oracleGrade.adrTotal}`
+          )
+          for (const f of oracleGrade.checks.filter((c) => !c.ok)) {
+            console.log(`    ORACLE FAIL [${task.id}/${f.id}]: ${f.detail ?? f.description}`)
+          }
+          if (
+            oracleGrade.functionalPassed !== oracleGrade.functionalTotal ||
+            oracleGrade.adrPassed !== oracleGrade.adrTotal
+          ) {
+            throw new Error(`Oracle verification failed on ${task.id} (${task.mergedCommit})`)
+          }
+        }
         return
       }
 
@@ -235,13 +290,13 @@ async function main(): Promise<void> {
       const diff = collectWorkspaceDiff(ws.workDir)
       mkdirSync(rawDir, { recursive: true })
       writeFileSync(path.join(rawDir, `${runId}.diff`), diff.diffText, 'utf8')
-      const grade = gradeWorkspace({ chochinRoot, workDir: ws.workDir, diff, task })
+      const grade = gradeWorkspace({ chochinRoot, suiteDir, workDir: ws.workDir, diff, task })
       const chochinTelemetry = collectChochinTelemetry(ws.stateDir, suiteDir, suite.overlayDir)
 
       const record: RunRecord = {
         runId,
         suite: suiteName,
-        commit: suite.commit,
+        commit: task.baseCommit ?? suite.commit,
         taskId: task.id,
         taskTitle: task.title,
         arm,

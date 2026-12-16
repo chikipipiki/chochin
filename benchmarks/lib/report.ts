@@ -9,7 +9,7 @@ function avg(nums: Array<number | undefined>): string {
 }
 
 export function renderMarkdownReport(records: RunRecord[]): string {
-  const arms: Arm[] = ['baseline', 'monolithic', 'chochin']
+  const arms: Arm[] = ['baseline', 'docs-tree', 'monolithic', 'chochin']
   const lines: string[] = [
     '# Chochin Benchmark Report',
     '',
@@ -20,8 +20,8 @@ export function renderMarkdownReport(records: RunRecord[]): string {
     '',
     '## Summary by Arm',
     '',
-    '| Arm | Runs | Functional % | ADR Compliance % | Avg Total Tokens | Avg Cache-Read Tokens | Upfront ADR Tokens (est.) | Avg Briefed ADRs | Avg Steps | Avg Tool Calls | Avg Duration (s) |',
-    '|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|',
+    '| Arm | Runs | Functional % | ADR Compliance % | Avg Prompt Tok (in+cache) | Avg Total Tokens | Avg Cache-Read | Upfront Tok (est.) | Avg Briefed | Avg Steps | Avg Tools | Avg Duration (s) |',
+    '|---|---:|---:|---:|---:|---:|---:|---:|---|---:|---:|---:|',
   ]
 
   for (const arm of arms) {
@@ -29,6 +29,15 @@ export function renderMarkdownReport(records: RunRecord[]): string {
     if (group.length === 0) continue
     const funcPct = avg(group.map((r) => r.grade.functionalPct))
     const adrPct = avg(group.map((r) => r.grade.adrPct))
+    const promptTok = avg(
+      group.map(
+        (r) =>
+          r.metrics.processedPromptTokens ??
+          (r.metrics.inputTokens !== undefined || r.metrics.cachedTokens !== undefined
+            ? (r.metrics.inputTokens ?? 0) + (r.metrics.cachedTokens ?? 0)
+            : undefined)
+      )
+    )
     const totalTok = avg(group.map((r) => r.metrics.totalTokens))
     const cacheTok = avg(group.map((r) => r.metrics.cachedTokens))
     const upfront = avg(group.map((r) => r.metrics.upfrontContextTokensEstimate))
@@ -36,33 +45,42 @@ export function renderMarkdownReport(records: RunRecord[]): string {
       arm === 'chochin'
         ? avg(group.map((r) => r.metrics.chochin?.adrsBriefed.length))
         : arm === 'monolithic'
-          ? '24 (all)'
-          : '0'
+          ? 'all (upfront)'
+          : arm === 'docs-tree'
+            ? 'pull (docs/)'
+            : '0'
     const steps = avg(group.map((r) => r.metrics.turns))
     const tools = avg(group.map((r) => r.metrics.toolCalls))
     const durS = avg(group.map((r) => Math.round(r.metrics.durationMs / 1000)))
     lines.push(
-      `| \`${arm}\` | ${group.length} | ${funcPct}% | ${adrPct}% | ${totalTok} | ${cacheTok} | ${upfront} | ${briefed} | ${steps} | ${tools} | ${durS}s |`
+      `| \`${arm}\` | ${group.length} | ${funcPct}% | ${adrPct}% | ${promptTok} | ${totalTok} | ${cacheTok} | ${upfront} | ${briefed} | ${steps} | ${tools} | ${durS}s |`
     )
   }
 
   lines.push('', '## Per-Task Breakdown', '')
-  lines.push('| Task | Arm | Status | Functional | ADR Compliance | Total Tokens | Cache-Read Tokens | Steps | Tool Calls | ADRs Briefed | Failed Checks |')
-  lines.push('|---|---|---|---:|---:|---:|---:|---:|---:|---|---|')
+  lines.push('| Task | Arm | Status | Functional | ADR Compliance | Prompt Tok (in+cache) | Total Tokens | Cache-Read | Steps | Tools | ADRs Briefed | Failed Checks |')
+  lines.push('|---|---|---|---:|---:|---:|---:|---:|---:|---:|---|---|')
 
   for (const r of records) {
     const failed = r.grade.checks
       .filter((c) => !c.ok)
       .map((c) => `\`${c.id}\``)
       .join(', ')
+    const promptTok =
+      r.metrics.processedPromptTokens ??
+      (r.metrics.inputTokens !== undefined || r.metrics.cachedTokens !== undefined
+        ? (r.metrics.inputTokens ?? 0) + (r.metrics.cachedTokens ?? 0)
+        : undefined)
     const briefed =
       r.arm === 'chochin'
         ? `${r.metrics.chochin?.adrsBriefed.length ?? 0} (${(r.metrics.chochin?.adrsBriefed ?? []).join(', ') || 'none'})`
         : r.arm === 'monolithic'
-          ? '24 (monolithic)'
-          : '0'
+          ? 'all (monolithic)'
+          : r.arm === 'docs-tree'
+            ? 'pull (docs/)'
+            : '0'
     lines.push(
-      `| \`${r.taskId}\` | \`${r.arm}\` | \`${r.metrics.status}\` | ${r.grade.functionalPassed}/${r.grade.functionalTotal} (${r.grade.functionalPct}%) | ${r.grade.adrPassed}/${r.grade.adrTotal} (${r.grade.adrPct}%) | ${r.metrics.totalTokens ?? 'n/a'} | ${r.metrics.cachedTokens ?? 'n/a'} | ${r.metrics.turns ?? 'n/a'} | ${r.metrics.toolCalls ?? 'n/a'} | ${briefed} | ${failed || '*(none)*'} |`
+      `| \`${r.taskId}\` | \`${r.arm}\` | \`${r.metrics.status}\` | ${r.grade.functionalPassed}/${r.grade.functionalTotal} (${r.grade.functionalPct}%) | ${r.grade.adrPassed}/${r.grade.adrTotal} (${r.grade.adrPct}%) | ${promptTok ?? 'n/a'} | ${r.metrics.totalTokens ?? 'n/a'} | ${r.metrics.cachedTokens ?? 'n/a'} | ${r.metrics.turns ?? 'n/a'} | ${r.metrics.toolCalls ?? 'n/a'} | ${briefed} | ${failed || '*(none)*'} |`
     )
   }
 

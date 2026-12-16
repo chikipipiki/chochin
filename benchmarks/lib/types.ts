@@ -1,4 +1,4 @@
-export type Arm = 'baseline' | 'monolithic' | 'chochin'
+export type Arm = 'baseline' | 'docs-tree' | 'monolithic' | 'chochin'
 
 export interface SuiteConfig {
   name: string
@@ -9,6 +9,7 @@ export interface SuiteConfig {
   commit: string
   domains: string[]
   overlayDir: string
+  docsTreeDir?: string
   monolithicAgentsFile: string
 }
 
@@ -19,18 +20,26 @@ export interface WorkspaceDiff {
   diffText: string
 }
 
+export interface ExecResult {
+  ok: boolean
+  stdout: string
+  stderr: string
+  exitCode: number | null
+}
+
 export interface GradeContext {
   workDir: string
   chochinRoot: string
+  suiteDir: string
   diff: WorkspaceDiff
   readFile: (relPath: string) => string | null
   exists: (relPath: string) => boolean
-  runTsx: (scriptSource: string, timeoutMs?: number) => {
-    ok: boolean
-    stdout: string
-    stderr: string
-    exitCode: number | null
-  }
+  runTsx: (scriptSource: string, timeoutMs?: number) => ExecResult
+  runVitest: (
+    testFiles: string[],
+    opts?: { testPatchPath?: string; timeoutMs?: number }
+  ) => ExecResult
+  runTsc: (snippetSource: string, timeoutMs?: number) => ExecResult
 }
 
 export interface CheckDefinition {
@@ -44,6 +53,9 @@ export interface CheckDefinition {
 export interface TaskSpec {
   id: string
   title: string
+  prNumber?: number
+  baseCommit?: string
+  mergedCommit?: string
   layers: string[]
   expectedAdrs: string[]
   prompt: string
@@ -87,6 +99,7 @@ export interface RunMetrics {
   outputTokens?: number
   thinkingTokens?: number
   cachedTokens?: number
+  processedPromptTokens?: number
   totalTokens?: number
   turns?: number
   toolCalls?: number

@@ -5,15 +5,20 @@ import type { CheckResult, GradeContext, GradeReport, TaskSpec, WorkspaceDiff } 
 
 export function gradeWorkspace(opts: {
   chochinRoot: string
+  suiteDir: string
   workDir: string
   diff: WorkspaceDiff
   task: TaskSpec
 }): GradeReport {
   const tsxBin = path.join(opts.chochinRoot, 'node_modules', '.bin', 'tsx')
+  const vitestBin = path.join(opts.chochinRoot, 'node_modules', '.bin', 'vitest')
+  const tscBin = path.join(opts.chochinRoot, 'node_modules', '.bin', 'tsc')
+  const vitestConfig = path.join(opts.chochinRoot, 'benchmarks', 'lib', 'vitest.bench.mjs')
 
   const ctx: GradeContext = {
     workDir: opts.workDir,
     chochinRoot: opts.chochinRoot,
+    suiteDir: opts.suiteDir,
     diff: opts.diff,
     readFile: (relPath: string) => {
       const full = path.join(opts.workDir, relPath)
@@ -38,6 +43,106 @@ export function gradeWorkspace(opts: {
           timeout: timeoutMs,
           maxBuffer: 4 * 1024 * 1024,
         })
+        return {
+          ok: res.status === 0 && !res.error,
+          stdout: res.stdout ?? '',
+          stderr: res.stderr ?? (res.error ? String(res.error) : ''),
+          exitCode: res.status,
+        }
+      } finally {
+        rmSync(tmpFile, { force: true })
+      }
+    },
+    runVitest: (testFiles: string[], vOpts?: { testPatchPath?: string; timeoutMs?: number }) => {
+      const timeoutMs = vOpts?.timeoutMs ?? 30_000
+      const savedOriginals = new Map<string, string | null>()
+      let appliedPatch = false
+
+      try {
+        if (vOpts?.testPatchPath) {
+          const patchText = readFileSync(vOpts.testPatchPath, 'utf8')
+          const patchTargets = [...patchText.matchAll(/^\+\+\+ b\/(.+)$/gm)].map((m) => m[1].trim())
+          for (const rel of patchTargets) {
+            const full = path.join(opts.workDir, rel)
+            savedOriginals.set(rel, existsSync(full) ? readFileSync(full, 'utf8') : null)
+          }
+          // Check if patch is already present (e.g. oracle mergedCommit checkout); if not, apply cleanly
+          const revCheck = spawnSync('git', ['-C', opts.workDir, 'apply', '--reverse', '--check', vOpts.testPatchPath], {
+            encoding: 'utf8',
+          })
+          if (revCheck.status !== 0) {
+            // Reset patched test files to HEAD first so agent edits to tests don't conflict with held-out tests
+            if (patchTargets.length > 0) {
+              spawnSync('git', ['-C', opts.workDir, 'checkout', '--', ...patchTargets], {
+                encoding: 'utf8',
+              })
+            }
+            const applyRes = spawnSync('git', ['-C', opts.workDir, 'apply', vOpts.testPatchPath], {
+              encoding: 'utf8',
+            })
+            if (applyRes.status !== 0) {
+              return {
+                ok: false,
+                stdout: applyRes.stdout ?? '',
+                stderr: `Failed to apply held-out test patch: ${applyRes.stderr ?? ''}`,
+                exitCode: applyRes.status,
+              }
+            }
+            appliedPatch = true
+          }
+        }
+
+        const res = spawnSync(vitestBin, ['run', '--config', vitestConfig, ...testFiles], {
+          cwd: opts.workDir,
+          encoding: 'utf8',
+          timeout: timeoutMs,
+          maxBuffer: 8 * 1024 * 1024,
+        })
+        return {
+          ok: res.status === 0 && !res.error,
+          stdout: res.stdout ?? '',
+          stderr: res.stderr ?? (res.error ? String(res.error) : ''),
+          exitCode: res.status,
+        }
+      } finally {
+        if (appliedPatch) {
+          for (const [rel, original] of savedOriginals) {
+            const full = path.join(opts.workDir, rel)
+            if (original === null) rmSync(full, { force: true })
+            else writeFileSync(full, original, 'utf8')
+          }
+        }
+      }
+    },
+    runTsc: (snippetSource: string, timeoutMs = 20_000) => {
+      const tmpFile = path.join(
+        opts.workDir,
+        `.chochin-bench-typecheck-${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2)}.ts`
+      )
+      writeFileSync(tmpFile, snippetSource, 'utf8')
+      try {
+        const res = spawnSync(
+          tscBin,
+          [
+            '--ignoreConfig',
+            '--noEmit',
+            '--strict',
+            '--target',
+            'ES2022',
+            '--module',
+            'ESNext',
+            '--moduleResolution',
+            'bundler',
+            '--skipLibCheck',
+            tmpFile,
+          ],
+          {
+            cwd: opts.workDir,
+            encoding: 'utf8',
+            timeout: timeoutMs,
+            maxBuffer: 4 * 1024 * 1024,
+          }
+        )
         return {
           ok: res.status === 0 && !res.error,
           stdout: res.stdout ?? '',

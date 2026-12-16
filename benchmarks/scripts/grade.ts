@@ -11,9 +11,11 @@ import { gradeWorkspace } from '../lib/grader.ts'
 import type { TaskSpec } from '../lib/types.ts'
 import { collectWorkspaceDiff } from '../lib/workspace.ts'
 import { HONO_TASKS } from '../suites/hono/tasks/index.ts'
+import { HONO_V2_TASKS } from '../suites/hono-v2/tasks/index.ts'
 
 const SUITE_TASKS: Record<string, TaskSpec[]> = {
   hono: HONO_TASKS,
+  'hono-v2': HONO_V2_TASKS,
 }
 
 function flag(args: string[], name: string): string | undefined {
@@ -39,9 +41,10 @@ function main(): void {
   }
 
   const chochinRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..')
+  const suiteDir = path.join(chochinRoot, 'benchmarks', 'suites', suiteName)
   const workDir = path.resolve(dirArg)
   const diff = collectWorkspaceDiff(workDir)
-  const report = gradeWorkspace({ chochinRoot, workDir, diff, task })
+  const report = gradeWorkspace({ chochinRoot, suiteDir, workDir, diff, task })
 
   console.log(`Task: ${task.id} — ${task.title}`)
   console.log(`Touched files: ${diff.allTouchedFiles.join(', ') || '(none)'}`)

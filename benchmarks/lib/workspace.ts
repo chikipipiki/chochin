@@ -18,7 +18,14 @@ export interface PreparedWorkspace {
   cleanup: () => void
 }
 
-const SCAFFOLD_PREFIXES = ['.chochin.yaml', 'docs/chochin/', '.agents/', 'AGENTS.md']
+const SCAFFOLD_PREFIXES = [
+  '.chochin.yaml',
+  'docs/chochin/',
+  'docs/architecture.md',
+  'docs/arch/',
+  '.agents/',
+  'AGENTS.md',
+]
 
 function isScaffoldPath(rel: string): boolean {
   return SCAFFOLD_PREFIXES.some((p) => (p.endsWith('/') ? rel.startsWith(p) : rel === p))
@@ -39,6 +46,7 @@ export function prepareWorkspace(opts: {
   sourceRepo: string
   runId: string
   arm: Arm
+  commitOverride?: string
   pluginSource?: 'workspace' | 'global'
 }): PreparedWorkspace {
   const workBase = path.join(opts.chochinRoot, 'benchmarks', '.work')
@@ -58,11 +66,21 @@ export function prepareWorkspace(opts: {
     ? ['clone', '--quiet', '--no-hardlinks', opts.sourceRepo, workDir]
     : ['clone', '--quiet', '--depth', '50', opts.sourceRepo, workDir]
   execFileSync('git', cloneArgs, { stdio: ['ignore', 'pipe', 'pipe'] })
-  git(workDir, ['checkout', '--quiet', opts.suite.commit])
+  git(workDir, ['checkout', '--quiet', opts.commitOverride ?? opts.suite.commit])
 
   let upfrontContextTokensEstimate = 0
 
-  if (opts.arm === 'monolithic') {
+  if (opts.arm === 'docs-tree') {
+    if (!opts.suite.docsTreeDir) {
+      throw new Error(`Suite ${opts.suite.name} does not define docsTreeDir for arm 'docs-tree'`)
+    }
+    const docsTreeSrc = path.join(opts.suiteDir, opts.suite.docsTreeDir)
+    cpSync(docsTreeSrc, workDir, { recursive: true })
+    const agentsPath = path.join(workDir, 'AGENTS.md')
+    if (existsSync(agentsPath)) {
+      upfrontContextTokensEstimate = Math.ceil(readFileSync(agentsPath, 'utf8').length / 4)
+    }
+  } else if (opts.arm === 'monolithic') {
     const monoSrc = path.join(opts.suiteDir, opts.suite.monolithicAgentsFile)
     const monoContent = readFileSync(monoSrc, 'utf8')
     const destAgents = path.join(workDir, 'AGENTS.md')
@@ -117,7 +135,17 @@ export function collectWorkspaceDiff(workDir: string): WorkspaceDiff {
     }
   }
 
-  const trackedDiff = git(workDir, ['diff', '--', '.', ':!AGENTS.md', ':!.chochin.yaml', ':!docs/chochin', ':!.agents'])
+  const trackedDiff = git(workDir, [
+    'diff',
+    '--',
+    '.',
+    ':!AGENTS.md',
+    ':!.chochin.yaml',
+    ':!docs/chochin',
+    ':!docs/architecture.md',
+    ':!docs/arch',
+    ':!.agents',
+  ])
   const addedSnippets = addedFiles.map((rel) => {
     const content = readFileSync(path.join(workDir, rel), 'utf8')
     return `+++ b/${rel}\n${content}`
