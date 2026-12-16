@@ -24,7 +24,7 @@ Chochin is an open-source, cross-harness ADR (Architecture Decision Record) cont
 
 1. **v1.0.0 release & distribution:** Claude Code marketplace, Antigravity (`agy`) plugin distribution, npm CLI (`chochin`), and Apache-2.0 open-source release.
 2. **Next harness adapter:** OpenCode JS plugin adapter sharing the core engine and `plugins/chochin/lib/chochin.mjs`.
-3. **Benchmarks:** Standalone benchmark suite evaluating Chochin against baseline and hierarchical docs trees on real merged PRs (maintained separately from the core plugin repository).
+3. **Benchmarks:** Standalone benchmark suite evaluating Chochin against baseline and hierarchical docs trees on real merged PRs (maintained separately in `chikipipiki/chochin-benches`).
 
 ## Working Conventions
 
