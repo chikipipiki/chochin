@@ -7,7 +7,7 @@
   "plugins": [
     {
       "name": "chochin",
-      "version": "1.0.0",
+      "version": "1.0.1",
       "source": "./plugins/chochin",
       "license": "Apache-2.0",
       "description": "Just-in-time, path-scoped ADR and rule briefings for your coding agent of choice."

@@ -1,8 +1,6 @@
 <p align="center">
-  <img src="plugins/chochin/assets/logo.png" alt="Chochin" width="120" />
+  <img src="https://raw.githubusercontent.com/chikipipiki/chochin/main/assets/banner.jpg" alt="chochin — just-in-time briefings for your coding agents" width="100%" />
 </p>
-
-<h1 align="center">chochin</h1>
 
 <p align="center">
   <strong>Just-in-time, path-scoped ADR and rule briefings for your coding agent of choice.</strong><br />
