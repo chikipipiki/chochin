@@ -33,6 +33,25 @@ Monolithic `AGENTS.md` / `CLAUDE.md` files bloat every prompt turn with rules un
 
 All hooks **fail open**: repositories without `.chochin.yaml` at their git root are untouched, and unexpected hook errors never block tool calls.
 
+## What It Looks Like
+
+When an agent opens a file covered by an ADR (via `scope` glob or `// ADR <slug>:` marker), Chochin injects a single-line briefing once per session:
+
+```text
+# Agent reads src/auth/session.ts → post-read hook injects:
+Records that apply to what you just read (each is told once; full record: read the file path shown or run `chochin show <slug>`):
+  stateless-jwt-sessions  [accepted]  Auth uses stateless signed JWTs — Do not add server-side session storage or cross-middleware state imports.  (docs/chochin/adr/stateless-jwt-sessions.md; scope src/auth/**)
+Follow the accepted records. If the change would contradict one, stop and ask; changing it means superseding it (maintain skill).
+```
+
+If an agent tries to edit a covered file cold without having seen the ADR yet, `PreToolUse` pauses the first edit once so it reads the constraint before writing:
+
+```text
+# Agent edits src/payments/webhook.ts cold → PreToolUse pauses once:
+Edit paused once: read the records that apply to src/payments/webhook.ts (...), then send the edit again, changed if it needs to be. These won't pause an edit again this session.
+  idempotent-webhook-handlers  [accepted]  Stripe webhooks must be idempotent — Key deduplication on event.id inside a DB transaction before mutating state.  (docs/chochin/adr/idempotent-webhook-handlers.md; scope src/payments/**)
+```
+
 ## Installation
 
 ### Claude Code
@@ -82,6 +101,8 @@ npx chochin lint
 4. **Maintain lifecycle:** `new`, `set`, `resolve`, `supersede`, `deprecate`, and `lint` — or let the `/chochin:maintain` plugin skill guide updates automatically.
 
 Run `npx chochin help` for the complete command reference.
+
+> **Starting from zero ADRs?** You don't need a backlog of docs upfront. Start by moving 2–3 path-specific gotchas out of your `CLAUDE.md` / `AGENTS.md` (or the rules you keep repeating in PR reviews) and grow records incrementally with `/chochin:maintain` as new decisions settle.
 
 ## Harness Support
 
