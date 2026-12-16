@@ -3,7 +3,8 @@
 Reproducible evaluations comparing three context strategies on identical tasks against pinned commits:
 
 - **`baseline`** — clean repository (no ADRs, no `AGENTS.md`).
-- **`monolithic`** — all mined ADRs compiled into root `AGENTS.md` (loaded up front).
+- **`monolithic`** *(Suite 1)* — all mined ADRs compiled into root `AGENTS.md` (loaded up front).
+- **`docs-tree`** *(Suite 2)* — realistic hierarchical docs: concise root `AGENTS.md` (`~106` tok) → `docs/architecture.md` → 8 domain slices under `docs/arch/` (100% content parity with Chochin, pull-based).
 - **`chochin`** — exact same ADRs injected just-in-time by path scope via Chochin hooks (`CHOCHIN_STATE_DIR` isolated per run).
 
 ---
@@ -91,7 +92,60 @@ A line-by-line audit against all relevant Hono ADRs exposes a stark quality gap 
 
 ---
 
-### Pending Tasks (`hono` Suite)
-- `t1` — Webhook HMAC-SHA256 Auth Middleware (`hono/hmac-auth`)
-- `t2` — Header-Driven Variant Negotiation Middleware (`hono/negotiate`)
-- `t3` — Extend `hono/streaming` & `hono/client` with NDJSON Support
+### Pending Tasks (`hono` Suite — Superseded by Suite 2)
+- `t1`–`t3` skipped in favor of `hono-v2` (real merged PRs with strict temporal split & `docs-tree` competitor).
+
+---
+
+## Suite 2 — `hono-v2` (`honojs/hono`, Temporal Cutoff `v5.0.1` `4768f666`, 30 ADRs)
+
+- **Zero-leakage split:** All **30 ADRs** (`29 accepted`, `1 superseded`) derived strictly from commits `<= v5.0.1` (`4768f6665e5f`, Dec 10, 2026). All evaluation tasks (`e1`–`e6`) are unseen real merged PRs strictly after `v5.0.1` (`Dec 11–14, 2026`), checked out at `PR^1` and graded against held-out PR test patches / strict `tsc` + deterministic ADR checks.
+- **Competitor (`docs-tree`):** Root `AGENTS.md` (`422 B`, `~106` tok) → `docs/architecture.md` → 8 domain slices under `docs/arch/` (`52.7 KB` total, 100% content parity with the 29 accepted ADRs).
+- **Driver / Model:** `agy` / `gemini-4-carbon-low` (`--concurrency 3`, `--timeout 0`, `--plugin-source global`)
+
+---
+
+### `e3` — Add `jwtPayload` to `ContextVariableMap` for `hono/jwk` (PR `#5747`, base `9ead0de62465`)
+
+**Raw artifacts:** [JSON report](results/2026-12-16T13-00-41-hono-v2.json) · [Summary MD](results/2026-12-16T13-00-41-hono-v2.md) · Diffs & traces in `benchmarks/results/raw/2026-12-16T12-47-36-e3-*.{diff,jsonl}`
+
+#### 1. Headline Metrics
+
+| Metric | `baseline` | `docs-tree` | **`chochin`** | `chochin` vs `docs-tree` | `chochin` vs `baseline` |
+|---|---:|---:|---:|---:|---:|
+| **Status** | `ok` | `ok` | **`ok`** | — | — |
+| **Functional check (`tsc --strict`)** | 1/1 (100%) | 1/1 (100%) | **1/1 (100%)** | tied | tied |
+| **Automated ADR checks** | 2/2 (100%) | 2/2 (100%) | **2/2 (100%)** | tied | tied |
+| **Manual ADR & code audit** *(5 criteria below)* | **4 / 5** *(isolation violation)* | **5 / 5** | **5 / 5** *(+combined fixture & Deno test)* | tied (more thorough) | **+1.0** |
+| **Total processed prompt tokens** (`input + cache_read`) | 5,539,745 | 4,693,966 | **2,959,974** | **-36.9%** | **-46.6%** |
+| **`cache_read_tokens`** | 5,311,219 | 4,488,978 | **2,751,955** | **-38.7%** | **-48.2%** |
+| **Uncached `input_tokens`** | 228,526 | **204,988** | 208,019 | +1.5% | -9.0% |
+| **`output_tokens` (`thinking_tokens`)** | 13,107 (0) | **9,741 (0)** | 41,585 (31,478)\* | +31.8k\* | +28.5k\* |
+| **Agent turns / Tool calls** | 61 / 106 | 44 / **76** | **42** / 87 | **-2 turns** / +11 tools | **-19 turns / -19 tools** |
+| **Wall-clock / Model time** | 698s / 416s | **302s / 283s** | 783s\* / 507s\* | +481s\* | +85s\* |
+| **Docs / ADRs read** | 0 | 4 full docs (`architecture.md` + 3 `docs/arch/` slices) | **3 targeted ADRs** (`1,916` est. briefing tok; 0 `chochin list`) | surgical | — |
+
+> **\*Thinking-token & retry note on `chochin`:** All three arms ran `--model gemini-4-carbon-low`, yet `chochin` emitted `31,478` `thinking_tokens` (`41,585` output tokens) and hit 1 transient backend stall + `error_message` (step 103: `88.0s`, step 105: `error_message`), whereas `docs-tree` and `baseline` reported `0` `thinking_tokens` (`9.7k` / `13.1k` output tokens). That accounts for `chochin`'s higher wall-clock time despite using **-36.9% fewer prompt tokens than `docs-tree`** (`2.96M` vs `4.69M`) and **-46.6% fewer than `baseline`** (`2.96M` vs `5.54M`), in the **fewest agent turns (42)**.
+
+#### 2. Line-by-Line Implementation & ADR Audit
+
+| # | Criterion / ADR | `baseline` | `docs-tree` | **`chochin`** |
+|---|---|---|---|---|
+| 1 | **Bare relative `declare module '../..'` + `import type {} from '../..'`** (`middleware-module-augmentation-keeps-bare-relative-specifier`) | Pass | Pass | **Pass** |
+| 2 | **Middleware isolation — zero cross-middleware imports** (`middlewares-stay-isolated-and-named`) | **FAIL** — `src/middleware/jwk/index.ts` imports `JwtVariables` directly from `../jwt/jwt` | Pass — moved `JwtVariables` to `src/utils/jwt/types.ts` | **Pass** — moved `JwtVariables` to `src/utils/jwt/types.ts` |
+| 3 | **Utils layer stays leaf & stateless** (`utils-layer-stays-leaf-and-stateless`) | N/A | Pass (`src/utils/jwt/types.ts` type-only) | **Pass** (`src/utils/jwt/types.ts` type-only) |
+| 4 | **`build/declaration-emit.test.ts` isolated `hono/jwk` fixture** | Pass | Pass | **Pass** *(also added `import 'hono/jwk'` to combined `module-augmentation/index.ts`)* |
+| 5 | **Type & runtime test coverage** | Pass (`index.test.ts` + Deno test) | Pass (`index.test.ts` only) | **Pass** *(3 `expectTypeOf` tests in `index.test.ts` + Deno runtime test)* |
+| | **Manual Audit Score** | **4 / 5** | **5 / 5** | **5 / 5** |
+
+#### 3. Trace Highlights
+- **`chochin`:** Zero `chochin list` calls. Used `chochin search "ContextVariableMap"`, `chochin for src/middleware/jwk/index.ts`, and `chochin lint` cleanly. Read only the **3 directly relevant ADRs** (`middleware-module-augmentation-keeps-bare-relative-specifier`, `middlewares-stay-isolated-and-named`, `utils-layer-stays-leaf-and-stateless`), cutting total processed prompt tokens by **36.9% vs `docs-tree`** and **46.6% vs `baseline`**.
+- **`docs-tree`:** Validated as a genuinely strong real-world competitor — actively traversed `AGENTS.md` → `docs/architecture.md` → `docs/arch/{middleware,core-and-packaging,utils-and-security}.md`, achieving `5/5` architectural compliance (including avoiding `baseline`'s cross-middleware import bug), at the cost of loading 4 large doc files (`+58.6%` more processed prompt tokens than `chochin`).
+- **`baseline`:** Reached `100%` on the task's automated checks by imitating `src/middleware/jwt/index.ts`, but burned `1.87x` Chochin's prompt tokens (`5.54M` vs `2.96M`), `61` turns (`106` tool calls), and still **violated middleware isolation** (`import type { JwtVariables } from '../jwt/jwt'`).
+
+### Pending Tasks (`hono-v2` Suite)
+- `e1` — Reject `:__proto__` params across all 4 routers (`#5746`)
+- `e2` — Reject regex backreferences / named groups in `RegExpRouter` + `PatternRouter` (`#5745`)
+- `e4` — Base64 non-UTF-8 charsets in `aws-lambda` + `lambda-edge` (`#5749`)
+- `e5` — Validate `rewriteRequestPath` in `serve-static` (`#5756`)
+- `e6` — Block SSG symlink escape outside `outDir` across core + 3 adapters (`#5757`)
