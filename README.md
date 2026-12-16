@@ -8,7 +8,8 @@
 </p>
 
 <p align="center">
-  <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache--2.0-blue.svg" alt="License: Apache-2.0" /></a>
+  <a href="https://www.npmjs.com/package/chochin"><img src="https://img.shields.io/npm/v/chochin.svg" alt="npm version" /></a>
+  <a href="https://github.com/chikipipiki/chochin/blob/main/LICENSE"><img src="https://img.shields.io/badge/license-Apache--2.0-blue.svg" alt="License: Apache-2.0" /></a>
   <img src="https://img.shields.io/badge/node-%3E%3D18-brightgreen.svg" alt="Node >= 18" />
   <a href="https://github.com/chikipipiki/chochin/actions/workflows/ci.yml"><img src="https://github.com/chikipipiki/chochin/actions/workflows/ci.yml/badge.svg" alt="CI" /></a>
 </p>
@@ -69,10 +70,8 @@ npx chochin lint
 1. **Initialize your repo:** run `/chochin:init` (via the installed plugin skill) or `npx chochin init`.
 2. **Record a decision:**
    ```sh
-   npx chochin new my-decision-slug \
-     --title "Short imperative title" \
-     --tags architecture \
-     --scope "src/auth/**"
+   npx chochin new my-decision-slug
+   npx chochin set my-decision-slug --tags architecture --scope "src/auth/**"
    ```
 3. **Search & inspect:**
    ```sh
@@ -97,10 +96,10 @@ Run `npx chochin help` for the complete command reference.
 
 | Doc | What's inside |
 |---|---|
-| [docs/configuration.md](docs/configuration.md) | `.chochin.yaml` settings reference, plugin skills (`/chochin:init`, `/chochin:maintain`), and local development commands. |
-| [docs/architecture.md](docs/architecture.md) | Layered codebase map, module inventory, inline & deferred hook flows, session locking, and extension cookbook. |
-| [docs/chochin/adr/](docs/chochin/adr/) | Chochin's own Architecture Decision Records (governed by [docs/chochin/tags.yaml](docs/chochin/tags.yaml)). |
-| [plugins/chochin/](plugins/chochin/) | Single zero-install plugin package (Claude Code + Antigravity manifests, `hooks.json`, skills, and `lib/chochin.mjs`). |
+| [docs/configuration.md](https://github.com/chikipipiki/chochin/blob/main/docs/configuration.md) | `.chochin.yaml` settings reference, plugin skills (`/chochin:init`, `/chochin:maintain`), and local development commands. |
+| [docs/architecture.md](https://github.com/chikipipiki/chochin/blob/main/docs/architecture.md) | Layered codebase map, module inventory, inline & deferred hook flows, session locking, and extension cookbook. |
+| [docs/chochin/adr/](https://github.com/chikipipiki/chochin/tree/main/docs/chochin/adr) | Chochin's own Architecture Decision Records (governed by [docs/chochin/tags.yaml](https://github.com/chikipipiki/chochin/blob/main/docs/chochin/tags.yaml)). |
+| [plugins/chochin/](https://github.com/chikipipiki/chochin/tree/main/plugins/chochin) | Single zero-install plugin package (Claude Code + Antigravity manifests, `hooks.json`, skills, and `lib/chochin.mjs`). |
 
 ## Development
 
@@ -115,4 +114,4 @@ node plugins/chochin/lib/chochin.mjs lint
 
 ## License
 
-Licensed under the [Apache License, Version 2.0](LICENSE).
+Licensed under the [Apache License, Version 2.0](https://github.com/chikipipiki/chochin/blob/main/LICENSE).

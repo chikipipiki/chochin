@@ -1,4 +1,5 @@
 {
+  "$schema": "https://antigravity.google/schemas/v1/plugin.json",
   "name": "chochin",
   "displayName": "Chochin",
   "version": "1.0.1",
@@ -7,5 +8,10 @@
   "author": { "name": "chikipipiki" },
   "license": "Apache-2.0",
   "homepage": "https://github.com/chikipipiki/chochin#readme",
-  "repository": "https://github.com/chikipipiki/chochin"
+  "repository": "https://github.com/chikipipiki/chochin",
+  "suggestedPrompts": [
+    "Initialize Chochin in this repository and run initial ADR lint",
+    "Search our ADRs before designing this change",
+    "Record the architectural decision we just settled as a new ADR"
+  ]
 }
