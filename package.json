@@ -1,16 +1,16 @@
 {
   "name": "chochin",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "license": "Apache-2.0",
   "author": "chikipipiki",
-  "description": "Just-in-time, path-scoped ADR and rule briefings for your coding agent of choice.",
+  "description": "CLI & linter for Chochin — just-in-time, path-scoped ADR and rule briefings for your coding agent of choice.",
   "homepage": "https://github.com/chikipipiki/chochin#readme",
   "bugs": {
     "url": "https://github.com/chikipipiki/chochin/issues"
   },
   "repository": {
     "type": "git",
-    "url": "https://github.com/chikipipiki/chochin.git"
+    "url": "git+https://github.com/chikipipiki/chochin.git"
   },
   "keywords": [
     "adr",
@@ -27,7 +27,7 @@
     "node": ">=18"
   },
   "bin": {
-    "chochin": "./plugins/chochin/lib/chochin.mjs"
+    "chochin": "plugins/chochin/lib/chochin.mjs"
   },
   "files": [
     "plugins/chochin/lib/chochin.mjs",

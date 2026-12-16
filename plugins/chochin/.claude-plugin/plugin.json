@@ -1,6 +1,6 @@
 {
   "name": "chochin",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "Just-in-time, path-scoped ADR and rule briefings for your coding agent of choice.",
   "author": { "name": "chikipipiki" },
   "homepage": "https://github.com/chikipipiki/chochin#readme",
