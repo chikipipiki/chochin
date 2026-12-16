@@ -63,14 +63,13 @@ claude plugin install chochin@chochin
 
 ### Antigravity (`agy`)
 
-Clone the repository and install the native plugin package (`plugins/chochin/`) globally:
+Install the native plugin package directly from GitHub:
 
 ```sh
-git clone https://github.com/chikipipiki/chochin.git
-agy plugin install ./chochin/plugins/chochin
+agy plugin install https://github.com/chikipipiki/chochin/tree/main/plugins/chochin
 ```
 
-Or register `plugins/chochin` per workspace via `.agents/plugins.json`.
+Or clone the repository and register `plugins/chochin` per workspace via `.agents/plugins.json`.
 
 ### CLI & CI (Node 18+)
 
