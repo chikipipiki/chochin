@@ -18,9 +18,9 @@
 
 ## Why Chochin?
 
-Monolithic `AGENTS.md` / `CLAUDE.md` files bloat every prompt turn with rules unrelated to the task at hand, while deep documentation trees rely on agents guessing which doc to pull before making edits.
+Most real repos end up with a `README`, `AGENTS.md` / `CLAUDE.md`, `.agents/rules`, and a `docs/` tree all pointing at each other. Over time two things break down: **nothing ensures an agent actually reads the right doc before editing a file**, and **docs quietly go stale** as paths move and decisions change without anything catching it.
 
-**Chochin** keeps architectural decisions as small, structured Markdown records (`docs/chochin/adr/<slug>.md`) with path globs (`scope`) and optional in-code pointers (`// ADR <slug>: why`). Agent lifecycle hooks inject **only the decisions that apply to the files being read or edited**, deduplicated once per agent session.
+**Chochin** keeps architectural decisions as small, structured Markdown records (`docs/chochin/adr/<slug>.md`) with path globs (`scope`) and optional in-code pointers (`// ADR <slug>: why`). Agent lifecycle hooks inject **only the decisions that apply to the files being read or edited** (deduplicated once per session), pause blind edits to covered files once, and lint scopes, tags, and code markers on handover and in CI so records don't rot.
 
 ## How It Works
 
@@ -101,7 +101,7 @@ npx chochin lint
 
 Run `npx chochin help` for the complete command reference.
 
-> **Starting from zero ADRs?** You don't need a backlog of docs upfront. Start by moving 2–3 path-specific gotchas out of your `CLAUDE.md` / `AGENTS.md` (or the rules you keep repeating in PR reviews) and grow records incrementally with `/chochin:maintain` as new decisions settle.
+> **Starting from zero ADRs?** You don't need a backlog of docs upfront. Start by turning 2–3 recurring architectural constraints (from PR reviews or scattered `docs/` pointers) into scoped ADRs, and grow or supersede them incrementally with `/chochin:maintain` as code changes.
 
 ## Harness Support
 
