@@ -8,7 +8,7 @@ Chochin is an open-source, cross-harness ADR (Architecture Decision Record) cont
 - **Harness adapters:**
   - **Claude Code:** `plugins/chochin/.claude-plugin/plugin.json` (inline hooks) + `.claude-plugin/marketplace.json`.
   - **Antigravity CLI (`agy`):** `plugins/chochin/.antigravity-plugin/plugin.json` + root `plugins/chochin/hooks.json`, registered via `.agents/plugins.json`.
-  - **OpenCode (Slice 1B):** Separate JS plugin adapter (planned after Slice 1A).
+  - **OpenCode:** Upcoming JS plugin adapter sharing `lib/chochin.mjs`.
 - **Zero install friction:** Hook execution and core matching ship in the single committed bundle (`plugins/chochin/lib/chochin.mjs`) without requiring external package installs on the user's machine.
 
 ## Antigravity (`agy`) Integration Notes
@@ -22,12 +22,9 @@ Chochin is an open-source, cross-harness ADR (Architecture Decision Record) cont
 
 ## Active Workstreams
 
-1. **Cross-harness generalization:** Shared ADR matching/deduplication core for Claude Code and Antigravity CLI (`agy`) in Slice 1A; OpenCode JS plugin and Codex in Slice 1B.
-2. **Reproducible monorepo benchmark (`/benchmarks`):**
-   - Mine ~25–30 realistic path-scoped ADRs from a pinned MIT/Apache 2.0 monorepo commit.
-   - Evaluate 8–10 multi-domain tasks across three setups: (A) No ADRs, (B) Monolithic `AGENTS.md`, (C) Chochin path-scoped injection.
-   - Grade deterministically via `git diff` assertions (compliance %, average context tokens, turn count).
-3. **Launch assets:** `README.md` with benchmark results, terminal demo GIF, and lightweight landing page (Firebase Hosting / Cloud Run).
+1. **v1.0.0 release & distribution:** Claude Code marketplace, Antigravity (`agy`) plugin distribution, npm CLI (`chochin`), and Apache-2.0 open-source release.
+2. **Next harness adapter:** OpenCode JS plugin adapter sharing the core engine and `plugins/chochin/lib/chochin.mjs`.
+3. **Benchmarks:** Standalone benchmark suite evaluating Chochin against baseline and hierarchical docs trees on real merged PRs (maintained separately from the core plugin repository).
 
 ## Working Conventions
 

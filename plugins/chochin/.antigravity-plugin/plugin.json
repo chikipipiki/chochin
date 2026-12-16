@@ -1,9 +1,11 @@
 {
   "name": "chochin",
   "displayName": "Chochin",
-  "version": "0.1.0",
+  "version": "1.0.0",
   "logo": "assets/logo.png",
-  "description": "Just-in-time, path-scoped ADR and rule briefings for coding agents (Claude Code, Antigravity, CLI).",
+  "description": "Just-in-time, path-scoped ADR and rule briefings for your coding agent of choice.",
   "author": { "name": "chikipipiki" },
+  "license": "Apache-2.0",
+  "homepage": "https://github.com/chikipipiki/chochin#readme",
   "repository": "https://github.com/chikipipiki/chochin"
 }

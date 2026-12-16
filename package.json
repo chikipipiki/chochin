@@ -1,12 +1,27 @@
 {
   "name": "chochin",
-  "version": "0.1.0",
-  "private": true,
-  "description": "Just-in-time, path-scoped ADR and rule briefings for coding agents (Claude Code, Antigravity, CLI).",
+  "version": "1.0.0",
+  "license": "Apache-2.0",
+  "author": "chikipipiki",
+  "description": "Just-in-time, path-scoped ADR and rule briefings for your coding agent of choice.",
+  "homepage": "https://github.com/chikipipiki/chochin#readme",
+  "bugs": {
+    "url": "https://github.com/chikipipiki/chochin/issues"
+  },
   "repository": {
     "type": "git",
     "url": "https://github.com/chikipipiki/chochin.git"
   },
+  "keywords": [
+    "adr",
+    "architecture-decision-records",
+    "claude-code",
+    "antigravity",
+    "ai-agents",
+    "coding-agents",
+    "hooks",
+    "cli"
+  ],
   "type": "module",
   "engines": {
     "node": ">=18"
@@ -16,7 +31,8 @@
   },
   "files": [
     "plugins/chochin/lib/chochin.mjs",
-    "README.md"
+    "README.md",
+    "LICENSE"
   ],
   "scripts": {
     "typecheck": "tsc --noEmit",
@@ -25,15 +41,13 @@
     "test:functional": "npm run build && vitest run test/functional",
     "test": "npm run build && vitest run"
   },
-  "dependencies": {
-    "picomatch": "^4.0.7",
-    "yaml": "^2.9.0"
-  },
   "devDependencies": {
     "@types/node": "^26.6.11",
     "esbuild": "^0.25.12",
+    "picomatch": "^4.0.7",
     "tsx": "^4.23.15",
     "typescript": "^7.0.2",
-    "vitest": "^4.1.11"
+    "vitest": "^4.1.11",
+    "yaml": "^2.9.0"
   }
 }

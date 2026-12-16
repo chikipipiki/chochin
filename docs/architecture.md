@@ -767,7 +767,7 @@ Running `npm run build` (`tsx scripts/build.ts`):
 
 ## 5. Plug-and-Play Extension Cookbook
 
-### 1. Adding a New Harness Adapter (e.g., OpenCode or Codex)
+### 1. Adding a New Harness Adapter (e.g., OpenCode)
 
 1. **Declare the harness name** in `src/hooks/briefing.ts`:
    - Add `"<name>"` to `export type HarnessName = "claude" | "agy" | "<name>"`.
