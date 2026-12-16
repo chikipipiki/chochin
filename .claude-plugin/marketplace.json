@@ -1,14 +1,16 @@
 {
   "name": "chochin",
-  "description": "Just-in-time, path-scoped ADR and rule briefings for coding agents (Claude Code, Antigravity, CLI).",
+  "description": "Just-in-time, path-scoped ADR and rule briefings for your coding agent of choice.",
   "owner": {
-    "name": "V"
+    "name": "chikipipiki"
   },
   "plugins": [
     {
       "name": "chochin",
+      "version": "1.0.0",
       "source": "./plugins/chochin",
-      "description": "Just-in-time, path-scoped ADR and rule briefings for coding agents (Claude Code, Antigravity, CLI)."
+      "license": "Apache-2.0",
+      "description": "Just-in-time, path-scoped ADR and rule briefings for your coding agent of choice."
     }
   ]
 }

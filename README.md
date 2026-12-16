@@ -1,27 +1,120 @@
-# chochin
+<p align="center">
+  <img src="plugins/chochin/assets/logo.png" alt="Chochin" width="120" />
+</p>
 
-Just-in-time, path-scoped ADR and rule briefings for coding agents (Claude Code, Antigravity `agy`, and CLI).
+<h1 align="center">chochin</h1>
 
-- **Session start:** tells the agent which repos track decisions, how to run `chochin`, and to search records before introducing new mechanisms.
-- **Read briefings:** injects matching ADRs (by `scope` glob or in-code `ADR <slug>:` marker) and path-scoped rules once per agent, with repo-relative paths for direct reading.
-- **Pre-edit safety net:** pauses the first edit to a file covered by an unseen ADR once, then lets the agent proceed.
-- **Handover check (`Stop`):** runs `chochin lint` and optional near-change long-comment checks before an agent finishes on a dirty repo.
+<p align="center">
+  <strong>Just-in-time, path-scoped ADR and rule briefings for your coding agent of choice.</strong><br />
+  Deterministic lifecycle hooks for Claude Code, Antigravity (<code>agy</code>), and standalone CLI / CI — zero runtime dependencies.
+</p>
+
+<p align="center">
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache--2.0-blue.svg" alt="License: Apache-2.0" /></a>
+  <img src="https://img.shields.io/badge/node-%3E%3D18-brightgreen.svg" alt="Node >= 18" />
+  <a href="https://github.com/chikipipiki/chochin/actions/workflows/ci.yml"><img src="https://github.com/chikipipiki/chochin/actions/workflows/ci.yml/badge.svg" alt="CI" /></a>
+</p>
+
+---
+
+## Why Chochin?
+
+Monolithic `AGENTS.md` / `CLAUDE.md` files bloat every prompt turn with rules unrelated to the task at hand, while deep documentation trees rely on agents guessing which doc to pull before making edits.
+
+**Chochin** keeps architectural decisions as small, structured Markdown records (`docs/chochin/adr/<slug>.md`) with path globs (`scope`) and optional in-code pointers (`// ADR <slug>: why`). Agent lifecycle hooks inject **only the decisions that apply to the files being read or edited**, deduplicated once per agent session.
+
+## How It Works
+
+| Lifecycle Hook | What Chochin Does |
+|---|---|
+| **`SessionStart`** | Tells the agent which repos in the workspace track decisions, how to invoke `chochin`, and to search records before introducing new mechanisms. |
+| **Post-read (`PostToolUse` / `PreInvocation`)** | Matches ADRs by `scope` glob or `// ADR <slug>:` code marker (plus path-scoped rules), injecting concise one-line summaries with repo-relative paths once per agent per repo. |
+| **Pre-edit (`PreToolUse`)** | Safety net: pauses the first edit to a file covered by an unseen ADR once so the agent reads it first, then allows subsequent edits. |
+| **Handover (`Stop`)** | Runs `chochin lint` (and optional near-change long-comment checks) before an agent finishes on a dirty repository. |
+
+All hooks **fail open**: repositories without `.chochin.yaml` at their git root are untouched, and unexpected hook errors never block tool calls.
+
+## Installation
+
+### Claude Code
+
+```sh
+claude plugin marketplace add chikipipiki/chochin
+claude plugin install chochin@chochin
+```
+
+### Antigravity (`agy`)
+
+Clone the repository and install the native plugin package (`plugins/chochin/`) globally:
+
+```sh
+git clone https://github.com/chikipipiki/chochin.git
+agy plugin install ./chochin/plugins/chochin
+```
+
+Or register `plugins/chochin` per workspace via `.agents/plugins.json`.
+
+### CLI & CI (Node 18+)
+
+Zero runtime dependencies — everything ships in a single ESM bundle:
+
+```sh
+# Initialize .chochin.yaml and docs/chochin/tags.yaml in a git repo
+npx chochin init
+
+# Validate all ADRs, markers, scopes, and tags in CI
+npx chochin lint
+```
+
+## Quickstart
+
+1. **Initialize your repo:** run `/chochin:init` (via the installed plugin skill) or `npx chochin init`.
+2. **Record a decision:**
+   ```sh
+   npx chochin new my-decision-slug \
+     --title "Short imperative title" \
+     --tags architecture \
+     --scope "src/auth/**"
+   ```
+3. **Search & inspect:**
+   ```sh
+   npx chochin search "auth session"
+   npx chochin for src/auth/session.ts
+   npx chochin show my-decision-slug
+   ```
+4. **Maintain lifecycle:** `new`, `set`, `resolve`, `supersede`, `deprecate`, and `lint` — or let the `/chochin:maintain` plugin skill guide updates automatically.
+
+Run `npx chochin help` for the complete command reference.
+
+## Harness Support
+
+| Harness | Status | Packaging |
+|---|---|---|
+| **Claude Code** | Supported | `plugins/chochin/.claude-plugin/plugin.json` + `.claude-plugin/marketplace.json` |
+| **Antigravity (`agy`)** | Supported | `plugins/chochin/.antigravity-plugin/plugin.json` + root `plugins/chochin/hooks.json` |
+| **CLI / CI** | Supported | `npx chochin <command>` (Node 18+, Linux / macOS / Windows) |
+| **OpenCode** | Planned | Upcoming JS plugin adapter sharing `lib/chochin.mjs` |
 
 ## Documentation
 
 | Doc | What's inside |
 |---|---|
-| [docs/configuration.md](docs/configuration.md) | Getting started, `.chochin.yaml` settings reference, plugin skills (`/chochin:init`, `/chochin:maintain`), and local development commands. |
-| [docs/architecture.md](docs/architecture.md) | Layered codebase mindmap, module/class inventory, inline & deferred hook sequence diagrams, session locking, and extension cookbook. |
+| [docs/configuration.md](docs/configuration.md) | `.chochin.yaml` settings reference, plugin skills (`/chochin:init`, `/chochin:maintain`), and local development commands. |
+| [docs/architecture.md](docs/architecture.md) | Layered codebase map, module inventory, inline & deferred hook flows, session locking, and extension cookbook. |
 | [docs/chochin/adr/](docs/chochin/adr/) | Chochin's own Architecture Decision Records (governed by [docs/chochin/tags.yaml](docs/chochin/tags.yaml)). |
 | [plugins/chochin/](plugins/chochin/) | Single zero-install plugin package (Claude Code + Antigravity manifests, `hooks.json`, skills, and `lib/chochin.mjs`). |
 
-## Quick Commands
+## Development
+
+Requires **Node 20+** for development tests (the shipped bundle targets **Node 18+**):
 
 ```sh
-# Validate ADRs in CI or locally (Node 18+)
-npx chochin lint
-
-# Development (Node 20+)
-npm ci && npm run typecheck && npm test
+npm ci
+npm run typecheck
+npm test
+node plugins/chochin/lib/chochin.mjs lint
 ```
+
+## License
+
+Licensed under the [Apache License, Version 2.0](LICENSE).
