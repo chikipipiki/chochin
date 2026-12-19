@@ -45,6 +45,9 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
+        with:
+          # lint --base needs the base branch and the merge base.
+          fetch-depth: 0
       - uses: actions/setup-node@v7
         with:
           node-version: 20
@@ -54,4 +57,8 @@ jobs:
       - name: The committed bundle matches the source
         run: git diff --exit-code -- plugins/chochin/lib/chochin.mjs
       - name: chochin's own records
+        if: github.event_name != 'pull_request'
         run: node plugins/chochin/lib/chochin.mjs lint
+      - name: chochin's own records, against the base branch (deleted or renamed slugs, changed Decisions)
+        if: github.event_name == 'pull_request'
+        run: node plugins/chochin/lib/chochin.mjs lint --base origin/${{ github.base_ref }}

@@ -18,9 +18,16 @@ function getErrorField(err: unknown, key: string): unknown {
   return undefined
 }
 
+/**
+ * Options every git call runs with: `core.fsmonitor` names a command git would run from the repo's own config, and
+ * hooks call git in any opted-in repo a path or command names; `--no-optional-locks` keeps read-only calls (`status`)
+ * from taking `index.lock` to refresh the index, which would fail another git command running at the same time.
+ */
+const SAFE_CONFIG = ["--no-optional-locks", "-c", "core.fsmonitor=false"]
+
 export function git(args: string[], cwd: string): string {
   try {
-    return execFileSync("git", args, {
+    return execFileSync("git", [...SAFE_CONFIG, ...args], {
       cwd,
       encoding: "utf8",
       maxBuffer: 256 * 1024 * 1024,
@@ -132,7 +139,7 @@ export function gitGrep(root: string, posixPattern: string): GitGrepMatch[] | nu
   try {
     out = execFileSync(
       "git",
-      ["-c", "core.quotepath=false", "grep", "-n", "-I", "-E", "-z", "--no-color", "--no-column", "--", posixPattern],
+      [...SAFE_CONFIG, "-c", "core.quotepath=false", "grep", "-n", "-I", "-E", "-z", "--no-color", "--no-column", "--", posixPattern],
       {
         cwd: root,
         encoding: "utf8",

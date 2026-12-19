@@ -24,6 +24,24 @@ export interface ApplicableResult {
   stale: StaleMarker[]
 }
 
+export interface ApplicableOptions {
+  /**
+   * Name the files each scope glob matched in its reason (`scope src/** matches src/a.ts`), so a reason for several files,
+   * or one told after a later read, says which file it is about. Markers always name their file.
+   */
+  nameFiles?: boolean
+}
+
+/** Files named in one scope reason, and markers named for one record; the rest are counted. */
+const MAX_REASON_FILES = 2
+
+function scopeReason(glob: string, matched: readonly string[], nameFiles: boolean): string {
+  if (!nameFiles || matched.length === 0) return `scope ${glob}`
+  const named = matched.slice(0, MAX_REASON_FILES).join(", ")
+  const more = matched.length > MAX_REASON_FILES ? ` and ${matched.length - MAX_REASON_FILES} more` : ""
+  return `scope ${glob} matches ${named}${more}`
+}
+
 export type RecordChange = "added" | "resolved" | "superseded" | "deprecated" | "edited"
 
 export interface ChangedRecord {
@@ -52,6 +70,7 @@ export function applicableTo(
   root: string,
   records: readonly AdrRecord[],
   paths: readonly string[],
+  opts: ApplicableOptions = {},
 ): ApplicableResult {
   const bySlug = new Map(records.map((r) => [r.slug, r]))
   const hits = new Map<string, Applicable>()
@@ -67,7 +86,8 @@ export function applicableTo(
       if (glob.trim() === "") continue
       try {
         const isMatch = picomatch(glob, { dot: true })
-        if (paths.some((p) => isMatch(p))) add(r, `scope ${glob}`)
+        const matched = paths.filter((p) => isMatch(p))
+        if (matched.length > 0) add(r, scopeReason(glob, matched, opts.nameFiles === true))
       } catch {
         // Ignore malformed globs so one broken ADR never suppresses briefings for healthy ADRs.
       }
@@ -76,13 +96,22 @@ export function applicableTo(
 
   const stale: StaleMarker[] = []
   const existing = paths.filter((p) => existsSync(join(root, p)))
+  const markersOf = new Map<string, { record: AdrRecord; places: Set<string> }>()
   for (const marker of scanMarkers(root, existing)) {
     const record = bySlug.get(marker.slug)
     if (!record) continue
     if ((STALE_STATUSES as readonly string[]).includes(record.status)) stale.push({ marker, record })
     else if ((DEFAULT_STATUSES as readonly string[]).includes(record.status)) {
-      add(record, `marker ${marker.file}:${marker.line}`)
+      const entry = markersOf.get(record.slug) ?? { record, places: new Set<string>() }
+      entry.places.add(`${marker.file}:${marker.line}`)
+      markersOf.set(record.slug, entry)
     }
+  }
+  // Like scope reasons: the first markers named, the rest counted, so one record's line stays short.
+  for (const { record, places } of markersOf.values()) {
+    for (const place of [...places].slice(0, MAX_REASON_FILES)) add(record, `marker ${place}`)
+    const more = places.size - MAX_REASON_FILES
+    if (more > 0) add(record, `and ${more} more marker${more === 1 ? "" : "s"}`)
   }
 
   const applicable = [...hits.values()].sort((a, b) => newestFirst(a.record, b.record))

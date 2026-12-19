@@ -6,11 +6,15 @@ import { readTextFile } from "../core/fs.ts"
 import { git, listFiles, mergeBase, resolveHead, untrackedFiles } from "../core/git.ts"
 import { normalizeRepoPath } from "../core/paths.ts"
 
+// Extensions by line-comment syntax, lower case (`.R` is R).
 const SLASH = new Set([
-  ".cs", ".ts", ".tsx", ".mts", ".cts", ".js", ".mjs", ".cjs", ".tsp",
-  ".go", ".rs", ".java", ".kt", ".swift", ".c", ".cc", ".cpp", ".h", ".hpp",
+  ".cs", ".ts", ".tsx", ".mts", ".cts", ".js", ".jsx", ".mjs", ".cjs", ".tsp",
+  ".go", ".rs", ".java", ".kt", ".kts", ".scala", ".groovy", ".dart", ".swift", ".php",
+  ".c", ".cc", ".cpp", ".h", ".hpp", ".m", ".mm",
 ])
-const HASH = new Set([".conf", ".yml", ".yaml", ".sh", ".bash", ".zsh", ".py", ".rb", ".toml"])
+const HASH = new Set([
+  ".conf", ".yml", ".yaml", ".sh", ".bash", ".zsh", ".py", ".rb", ".toml", ".ps1", ".psm1", ".tf", ".r", ".pl",
+])
 
 // Tool directives written as comments; they end a block rather than lengthen it.
 const DIRECTIVE =
@@ -31,7 +35,7 @@ export function syntaxOf(file: string): CommentSyntax | null {
   const name = basename(file)
   if (name === "Dockerfile" || name.startsWith("Dockerfile.")) return "hash"
   const dot = name.lastIndexOf(".")
-  const ext = dot > 0 ? name.slice(dot) : ""
+  const ext = dot > 0 ? name.slice(dot).toLowerCase() : ""
   if (SLASH.has(ext)) return "slash"
   if (HASH.has(ext)) return "hash"
   return null
@@ -131,6 +135,7 @@ function changedLines(root: string, ref: string): Map<string, Set<number> | "all
       "-U0",
       "--no-color",
       "--no-ext-diff",
+      "--no-textconv",
       "--src-prefix=a/",
       "--dst-prefix=b/",
       base,
@@ -144,7 +149,8 @@ function changedLines(root: string, ref: string): Map<string, Set<number> | "all
       continue
     }
     if (inHeader && line.startsWith("+++ ")) {
-      file = line === "+++ /dev/null" ? "" : line.slice(6)
+      // git ends this line with a TAB when the name holds a space.
+      file = line === "+++ /dev/null" ? "" : line.slice(6).replace(/\t$/, "")
       continue
     }
     if (!line.startsWith("@@ ")) continue
@@ -169,13 +175,16 @@ const isWhy = (b: CommentBlock, tag: string): boolean => b.first.replace(/^(\/\/
 /**
  * Long comment blocks with a line changed since `ref` (or within `near` lines of one).
  * Blocks only near a change are skipped when they start with the configured `whyTag`.
+ * With `only`, looks at those repo-relative files alone.
  */
-export function changedComments(root: string, ref: string, near = 0): CommentBlock[] {
+export function changedComments(root: string, ref: string, near = 0, only?: readonly string[]): CommentBlock[] {
   const cfg = config(root)
   const settings = cfg.comments ?? COMMENT_DEFAULTS
   const { whyTag } = settings
   const blocks: CommentBlock[] = []
+  const wanted = only ? new Set(only) : null
   for (const [file, lines] of changedLines(root, ref)) {
+    if (wanted && !wanted.has(file)) continue
     const touched = (from: number, to: number): boolean => {
       if (lines === "all") return true
       for (let n = from; n <= to; n++) if (lines.has(n)) return true

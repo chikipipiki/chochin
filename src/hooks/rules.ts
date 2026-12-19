@@ -18,13 +18,30 @@ interface ScopedRule {
   path: string
   realPath: string
   body: string
+  /** A one-line name for the compact briefing: its first heading or its `description` ("" without either). */
+  title: string
   bodyHash: string
   isMatch: (path: string) => boolean
+}
+
+const TITLE_MAX = 120
+
+/** A rule's one-line name: its first Markdown heading, else its frontmatter `description`, else "". */
+function ruleTitle(body: string, fm: Record<string, unknown>): string {
+  const heading = /^#{1,6}\s+(.+?)\s*#*\s*$/m.exec(body)?.[1]
+  const description = typeof fm.description === "string" ? fm.description : ""
+  const title = (heading ?? description).trim().replace(/\s+/g, " ")
+  return title.length > TITLE_MAX ? `${title.slice(0, TITLE_MAX - 1)}…` : title
 }
 
 export interface RuleMatchOptions {
   shown?: ReadonlySet<string>
   nativeRuleDirs?: readonly string[]
+  /**
+   * The files were seen in part (a shell read, a content search): each rule is told compact, as its path and title,
+   * under its own key, so a later direct read still tells the full text once.
+   */
+  brief?: boolean
 }
 
 export interface RuleMatchResult {
@@ -54,16 +71,19 @@ export function splitGlobs(raw: string): string[] {
 
 function extractGlobs(dir: string, fm: Record<string, unknown>): string[] {
   if (dir === CLAUDE_RULES_DIR) {
+    // `paths`: a YAML list or a comma-separated string.
     const raw = fm.paths
-    const list = Array.isArray(raw) ? raw : typeof raw === "string" ? [raw] : []
-    return list
+    if (typeof raw === "string") return splitGlobs(raw)
+    if (!Array.isArray(raw)) return []
+    return raw
       .filter((p): p is string => typeof p === "string")
       .map((p) => p.trim())
       .filter(Boolean)
   }
   if (dir === AGENTS_RULES_DIR) {
     if (fm.trigger !== "glob") return []
-    const raw = fm.globs
+    // agy accepts `glob` as well as `globs`.
+    const raw = fm.globs ?? fm.glob
     if (typeof raw === "string") return splitGlobs(raw)
     if (Array.isArray(raw)) {
       return raw.filter((p): p is string => typeof p === "string").flatMap((p) => splitGlobs(p))
@@ -71,6 +91,21 @@ function extractGlobs(dir: string, fm: Record<string, unknown>): string[] {
     return []
   }
   return []
+}
+
+/**
+ * A rule's matcher. `.claude/rules` globs read as gitignore's: a pattern with no `/` matches a file's name at any depth
+ * (`*.md`), and a leading `/` anchors one to the base (matched against `/<rel>`). picomatch's `basename` applies to
+ * every pattern given, so only the slash-free ones get it.
+ */
+function ruleMatcher(dir: string, globs: readonly string[]): (path: string) => boolean {
+  const anyDepth = dir === CLAUDE_RULES_DIR ? globs.filter((g) => !g.includes("/")) : []
+  const rest = globs.filter((g) => !anyDepth.includes(g))
+  const matchers = [
+    anyDepth.length > 0 ? picomatch(anyDepth, { dot: true, basename: true }) : null,
+    rest.length > 0 ? picomatch(rest, { dot: true }) : null,
+  ].filter((m): m is (path: string) => boolean => m !== null)
+  return (path) => matchers.some((m) => m(path))
 }
 
 function walkMarkdownFiles(dir: string, prefix = ""): string[] {
@@ -112,7 +147,7 @@ function loadScopedRules(root: string): ScopedRule[] {
         if (globs.length === 0) continue
         const body = rawBody.trim()
         if (!body) continue
-        const isMatch = picomatch(globs, { dot: true })
+        const isMatch = ruleMatcher(dir, globs)
         const bodyHash = createHash("sha256").update(body).digest("hex").slice(0, 16)
         const realPath = realpathSync.native(abs)
         rules.push({
@@ -121,6 +156,7 @@ function loadScopedRules(root: string): ScopedRule[] {
           path: `${dir}/${file}`,
           realPath,
           body,
+          title: ruleTitle(body, data),
           bodyHash,
           isMatch,
         })
@@ -141,6 +177,11 @@ function ruleKey(rule: ScopedRule): string {
 /** Canonical realpath state key for a scoped rule. */
 function ruleRealpathKey(rule: ScopedRule): string {
   return seen(rule.root, `rulepath:${rule.realPath}`)
+}
+
+/** State key of a rule's compact line (path and title): marked by either form, so neither repeats the other. */
+function ruleBriefKey(rule: ScopedRule): string {
+  return seen(rule.root, `rulebrief:${rule.bodyHash}`)
 }
 
 function matchesRel(rule: ScopedRule, root: string, rel: string): boolean {
@@ -185,13 +226,24 @@ export function matchScopedRules(
     if (nativeDirs.has(rule.dir)) continue
     const bk = ruleKey(rule)
     const pk = ruleRealpathKey(rule)
+    const ck = ruleBriefKey(rule)
+    // A rule already told in full is not told again in either form; one told compact is told compact once.
     if (seenSet.has(bk) || seenSet.has(pk)) continue
+    if (opts.brief) {
+      if (seenSet.has(ck)) continue
+      seenSet.add(ck)
+      items.push({ sourceId: RULES_SOURCE_ID, keys: [ck], data: { file: rule.path, title: rule.title, brief: true } })
+      continue
+    }
     seenSet.add(bk)
     seenSet.add(pk)
+    // The full text marks the compact key once rendered, so a later shell read adds no compact line; it keeps the
+    // compact key off its own keys, so a compact line queued or told earlier does not hold it back.
     items.push({
       sourceId: RULES_SOURCE_ID,
       keys: [bk, pk],
-      data: { file: rule.path, body: rule.body },
+      marks: [ck],
+      data: { file: rule.path, title: rule.title, body: rule.body },
     })
   }
 

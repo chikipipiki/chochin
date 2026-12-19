@@ -1,9 +1,16 @@
 import { readFileSync } from "node:fs"
-import type { HarnessContext, HarnessName, HookEvent } from "../briefing.ts"
+import type { HarnessContext, HookEvent } from "../briefing.ts"
 import type { HookEngine } from "../engine.ts"
 
+/** OS-safe quoting for embedding a bundle path in a `node <path>` CLI string. */
+export function quotePath(path: string, platform: string = process.platform): string {
+  if (platform === "win32") return `"${path.replaceAll('"', '\\"')}"`
+  return `'${path.replaceAll("'", "'\\''")}'`
+}
+
 export interface HookRunner {
-  readonly name: HarnessName
+  /** The harness's name as the CLI's `--harness` takes it (a key of the adapter registry). */
+  readonly name: string
   runFromStdin(event: HookEvent): void
 }
 
@@ -12,7 +19,7 @@ export interface HookRunner {
  */
 export abstract class BaseHarnessAdapter<TInput> implements HookRunner {
   protected readonly engine: HookEngine
-  abstract readonly name: HarnessName
+  abstract readonly name: string
   abstract readonly context: HarnessContext
 
   constructor(engine: HookEngine) {

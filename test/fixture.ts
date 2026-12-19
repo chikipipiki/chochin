@@ -82,6 +82,14 @@ export interface RepoFixture {
 }
 
 /** A temp ADR repo (.chochin.yaml turning the comment check on, with a rule) with a tags file and one source file, committed. */
+/**
+ * Waits past the shell-change check's clock slack (20 ms), so files a test wrote just before a pre-shell hook count as
+ * written before the command; a real hook process takes longer than that to start.
+ */
+export function pastClockSlack(): void {
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 30)
+}
+
 export function makeRepo(): RepoFixture {
   const root = realpathSync.native(mkdtempSync(join(tmpdir(), "chochin-")))
   const repo: RepoFixture = {

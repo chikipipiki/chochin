@@ -1,6 +1,9 @@
+import { basename } from "node:path"
 import { afterEach, describe, expect, it } from "vitest"
 import { applicableTo } from "../../src/records/match.ts"
 import { RecordRepository } from "../../src/records/repository.ts"
+import { search } from "../../src/records/search.ts"
+import { Vocabulary } from "../../src/vocab/vocabulary.ts"
 import { makeRepo, record, type RepoFixture } from "../fixture.ts"
 
 const repos: RepoFixture[] = []
@@ -67,6 +70,83 @@ describe("search", () => {
     expect(retryLines.map((l) => l.split(" ")[0])).toEqual(["reuse-hit", "why-hit"])
     expect(r.cli("search", "log").out.split("\n")[0]).toBe("No records match.")
   })
+
+  /** Eight records whose title, Decision and Why say "open" (6 points each), and one naming all three words only in Why (3). */
+  function panels(): RepoFixture {
+    const r = repo().write(
+      "docs/chochin/adr/panel-groups.md",
+      record({ date: "2026-01-01", title: "Layout", body: record().split("# A title\n\n")[1].replace("Because.", "A panel group stays open.") }),
+    )
+    for (let i = 0; i < 8; i++) {
+      const body = record({ decision: "Keep it open." }).split("# A title\n\n")[1].replace("Because.", "Open.")
+      r.write(`docs/chochin/adr/open-${i}.md`, record({ date: `2026-0${i + 1}-02`, title: `Open thing ${i}`, body }))
+    }
+    return r
+  }
+  const slugs = (out: string): string[] =>
+    out.split("\n").filter((l) => !l.startsWith("Not keywords") && !l.startsWith("…")).map((l) => l.split(" ")[0])
+
+  it("ranks the record matching every word above records piling points on a word every record has", () => {
+    const out = panels().cli("search", "panel group open").out
+    expect(slugs(out)).toEqual(["panel-groups", ...[7, 6, 5, 4, 3, 2, 1, 0].map((i) => `open-${i}`)])
+    expect(out).not.toContain("…")
+  })
+
+  it("weighs a word in every record least, not 0: its matches rank by their points", () => {
+    const r = repo()
+      .write("docs/chochin/adr/loud.md", record({ date: "2026-01-01", title: "Open menus", decision: "Keep it open." }))
+      .write(
+        "docs/chochin/adr/quiet.md",
+        record({ date: "2026-05-01", body: record().split("# A title\n\n")[1].replace("Because.", "Menus open.") }),
+      )
+    expect(slugs(r.cli("search", "open").out)).toEqual(["loud", "quiet"])
+    const found = search(new RecordRepository(r.root).loadAll(), "open", {}, Vocabulary.load(r.root))
+    expect(found.map((m) => [m.record.slug, m.score])).toEqual([
+      ["loud", Math.round(5 * Math.log(2) * 1e9) / 1e9],
+      ["quiet", Math.round(Math.log(2) * 1e9) / 1e9],
+    ])
+  })
+
+  it("ranks a record matching two rare words above one matching three common ones", () => {
+    // "colour pair open close menu": open and close are in every filler, pair in three of them, colour and menu in one record.
+    const r = repo()
+      .write("docs/chochin/adr/colour-menu.md", record({ date: "2026-01-01", title: "Colour menu entries" }))
+      .write("docs/chochin/adr/pair-open-close.md", record({ date: "2026-09-01", title: "Pair open close handling" }))
+    for (let i = 0; i < 8; i++) {
+      const decision = i < 3 ? "Open and close each pair." : "Open and close it."
+      r.write(`docs/chochin/adr/filler-${i}.md`, record({ date: `2026-0${i + 1}-03`, title: `Filler ${i}`, decision }))
+    }
+    const order = slugs(r.cli("search", "colour pair open close menu").out)
+    expect(order[0]).toBe("colour-menu")
+    expect(order[1]).toBe("pair-open-close")
+  })
+
+  it("prints the 10 best, then how to list the rest; --all prints every match", () => {
+    const r = repo()
+    for (let i = 1; i <= 12; i++) {
+      r.write(`docs/chochin/adr/cache-${i}.md`, record({ date: `2026-01-${String(i).padStart(2, "0")}`, title: `Cache ${i}` }))
+    }
+    r.write("docs/chochin/adr/other.md", record())
+    const capped = r.cli("search", "cache", "--status", "accepted").out.split("\n")
+    expect(slugs(capped.join("\n"))).toEqual([12, 11, 10, 9, 8, 7, 6, 5, 4, 3].map((i) => `cache-${i}`))
+    expect(capped).toContain("… and 2 more: chochin search cache --status accepted --all")
+    const all = r.cli("search", "cache", "--status", "accepted", "--all").out
+    expect(slugs(all)).toHaveLength(12)
+    expect(all).not.toContain("…")
+  })
+
+  it("repeats -C in the line that lists the rest, so it runs from where the search ran", () => {
+    const r = repo()
+    for (let i = 1; i <= 12; i++) {
+      r.write(`docs/chochin/adr/cache-${i}.md`, record({ date: `2026-01-${String(i).padStart(2, "0")}`, title: `Cache ${i}` }))
+    }
+    const dir = `../${basename(r.root)}`
+    const tail = r.cli("-C", dir, "search", "cache").out.split("\n").find((l) => l.startsWith("…"))
+    expect(tail).toBe(`… and 2 more: chochin -C ${dir} search cache --all`)
+    const again = r.cli(...(tail ?? "").split(": chochin ")[1].split(" "))
+    expect(again.code).toBe(0)
+    expect(slugs(again.out)).toHaveLength(12)
+  })
 })
 
 describe("for", () => {
@@ -125,6 +205,22 @@ describe("for", () => {
 
   it("says so when nothing applies", () => {
     expect(repo().cli("for", "src/service.cs").out).toBe("No ADRs apply.")
+  })
+
+  it("names the first two markers of a record and counts the rest, like scope files (review 7)", () => {
+    const r = repo().write("docs/chochin/adr/api-errors.md", record({ scope: ["web/**"] }))
+    const paths: string[] = []
+    for (let i = 0; i < 300; i++) {
+      const rel = `src/routes/r${String(i).padStart(3, "0")}.ts`
+      r.write(rel, "// ADR api-errors: one error shape\nexport {}\n")
+      paths.push(rel)
+    }
+    const records = new RecordRepository(r.root).loadAll()
+    const [hit] = applicableTo(r.root, records, paths).applicable
+    expect(hit.reasons).toEqual(["marker src/routes/r000.ts:1", "marker src/routes/r001.ts:1", "and 298 more markers"])
+    const three = applicableTo(r.root, records, paths.slice(0, 3)).applicable[0].reasons
+    expect(three).toEqual(["marker src/routes/r000.ts:1", "marker src/routes/r001.ts:1", "and 1 more marker"])
+    expect(applicableTo(r.root, records, paths.slice(0, 2)).applicable[0].reasons).toHaveLength(2)
   })
 
   it("applicableTo skips unknown-status records referenced by an in-code marker", () => {

@@ -30,6 +30,55 @@ export function sectionContent(body: string): string {
   return body.replace(/<!--[\s\S]*?-->/g, "").trim()
 }
 
+/** Longest summary line before it is cut at a word boundary with "…". */
+export const SUMMARY_MAX = 300
+
+/**
+ * Inline code spans as `[start, end)` ranges, CommonMark-style: a run of N backticks closes at the next run of
+ * exactly N; a run with no closer is literal text.
+ */
+function codeSpans(text: string): Array<[number, number]> {
+  const runs: Array<[number, number]> = []
+  for (const m of text.matchAll(/`+/g)) runs.push([m.index, m[0].length])
+  const spans: Array<[number, number]> = []
+  for (let i = 0; i < runs.length; i++) {
+    const [start, len] = runs[i]
+    const close = runs.findIndex(([, l], j) => j > i && l === len)
+    if (close === -1) continue
+    spans.push([start, runs[close][0] + len])
+    i = close
+  }
+  return spans
+}
+
+/**
+ * The first sentence of flattened prose: ends at `.`, `!` or `?` followed by a space or the end, never inside
+ * inline code; longer than {@link SUMMARY_MAX} chars, cut at the last word boundary that fits, with "…"
+ * (an inline code span cut open is closed first).
+ */
+export function summaryLine(flat: string): string {
+  const spans = codeSpans(flat)
+  const spanAt = (i: number): [number, number] | undefined => spans.find(([s, e]) => i >= s && i < e)
+  let line = flat
+  for (const m of flat.matchAll(/[.!?](?=\s|$)/g)) {
+    if (spanAt(m.index)) continue
+    line = flat.slice(0, m.index + 1)
+    break
+  }
+  if (line.length <= SUMMARY_MAX) return line
+
+  const limit = SUMMARY_MAX - 2
+  let cut = line.lastIndexOf(" ", limit)
+  if (cut <= 0) cut = limit
+  let head = line.slice(0, cut).trimEnd()
+  const open = spanAt(cut - 1)
+  if (open && open[1] > cut) {
+    const ticks = /^`+/.exec(line.slice(open[0]))?.[0] ?? "`"
+    head += ticks
+  }
+  return `${head}…`
+}
+
 export function isRecordStatus(value: unknown): value is RecordStatus {
   return typeof value === "string" && (STATUSES as readonly string[]).includes(value)
 }
@@ -137,9 +186,7 @@ export class AdrRecord {
     const s = this.section(this.status === "undecided" ? "Context" : "Decision")
     if (!s) return ""
     const paragraph = sectionContent(s.body).split(/\n\s*\n/)[0] ?? ""
-    const flat = paragraph.replace(/\s+/g, " ").trim()
-    const sentence = /^(.+?[.!?])(\s|$)/.exec(flat)
-    return sentence ? sentence[1] : flat
+    return summaryLine(paragraph.replace(/\s+/g, " ").trim())
   }
 
   get tags(): string[] {

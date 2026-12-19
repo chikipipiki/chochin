@@ -80,6 +80,29 @@ describe("tags add", () => {
     expect(r.cli("tags", "add", "fresh", "--covers", "x").code).toBe(2)
   })
 
+  it("creates the tags file when it doesn't exist; one that doesn't parse still errors", () => {
+    const r = repo().write(".chochin.yaml", "records: decisions\n")
+    expect(r.cli("tags").err).toContain("decisions/tags.yaml is missing")
+    const { code, err } = r.cli("tags", "add", "auth", "--covers", "Sign-in", "--keywords", "login")
+    expect(err).toBe("")
+    expect(code).toBe(0)
+    expect(r.read("decisions/tags.yaml")).toBe("auth:\n  covers: Sign-in\n  keywords:\n    - login\n")
+    expect(r.cli("tags", "edit", "auth", "--add", "session").code).toBe(0)
+    r.write("decisions/tags.yaml", "auth: [\n")
+    const broken = r.cli("tags", "add", "api", "--covers", "HTTP", "--keywords", "endpoint")
+    expect(broken.code).toBe(1)
+    expect(broken.err).toContain("decisions/tags.yaml doesn't parse; fix it first")
+  })
+
+  it("an unknown tag with no tags in the vocabulary says so and names tags add", () => {
+    const r = repo().write("docs/chochin/tags.yaml", "# every tag commented out\n").write("docs/chochin/adr/a.md", record({ tags: [] }))
+    const { code, err } = r.cli("set", "a", "--tags", "architecture")
+    expect(code).toBe(1)
+    expect(err).toContain(
+      'unknown tag "architecture"; the vocabulary has no tags yet: add one with chochin tags add <name> --covers "<text>" --keywords a,b',
+    )
+  })
+
   it("refuses a generic word as a keyword", () => {
     const { code, err } = repo().cli("tags", "add", "fresh", "--covers", "x", "--keywords", "cache,the")
     expect(code).toBe(1)

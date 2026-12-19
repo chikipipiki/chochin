@@ -5,6 +5,7 @@ import { join } from "node:path"
 import { afterEach, describe, expect, it } from "vitest"
 import { run } from "../../src/cli/index.ts"
 import { CONFIG_TEMPLATE, NEXT_STEPS, init } from "../../src/cli/init.ts"
+import { readConfig } from "../../src/core/config.ts"
 import { lint } from "../../src/records/lint.ts"
 
 const dirs: string[] = []
@@ -35,6 +36,14 @@ describe("init", () => {
     expect(existsSync(join(root, "tools/chochin.mjs"))).toBe(false)
     expect(lint(root).errors).toEqual([])
     expect(out).toContain("chochin lint passes.")
+  })
+
+  it("lists every optional setting commented out, briefing.broad-files with its default", () => {
+    expect(CONFIG_TEMPLATE).toContain("\n# briefing:\n#   broad-files: 150 ")
+    const root = gitRepo()
+    const block = CONFIG_TEMPLATE.split("\n").filter((l) => /^# (briefing:|  broad-files:)/.test(l))
+    writeFileSync(join(root, ".chochin.yaml"), block.map((l) => l.slice(2)).join("\n"))
+    expect(readConfig(root)).toMatchObject({ config: { briefing: { broadFiles: 150 } }, errors: [] })
   })
 
   it("reports what lint finds, by folder, so fixtures can be skipped before an agent hits them", () => {
@@ -91,15 +100,20 @@ describe("init", () => {
     expect(err.join("\n")).toBe("chochin init runs inside a git repo")
   })
 
-  it("prints updated NEXT_STEPS with Claude Code, Antigravity (agy), and npx chochin lint", () => {
+  it("prints updated NEXT_STEPS with Claude Code, Antigravity (agy), and npx chochin lint --base", () => {
     const root = gitRepo()
     const { code, out } = cli(["init"], root)
     expect(code).toBe(0)
     const text = out.join("\n")
     expect(text).toContain("Next:")
     expect(text).toContain("Claude Code: claude plugin marketplace add")
-    expect(text).toContain("Antigravity (agy): register plugins/chochin via .agents/plugins.json")
-    expect(text).toContain("npx chochin lint")
+    expect(text).toContain(
+      "Antigravity (agy): agy plugin install https://github.com/chikipipiki/chochin/tree/main/plugins/chochin",
+    )
+    expect(text).toContain("https://github.com/chikipipiki/chochin#installation")
+    expect(text).not.toContain(".agents/plugins.json")
+    expect(text).toContain("npx chochin lint --base origin/<base branch>")
+    expect(text).toContain("--base origin/${{ github.base_ref || github.event.repository.default_branch }}")
     for (const line of NEXT_STEPS) expect(out).toContain(line)
   })
 })

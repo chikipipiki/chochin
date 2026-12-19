@@ -17,9 +17,9 @@ Chochin dogfoods its own ADRs in `docs/chochin/adr/`. Every architectural decisi
 | Invariant | ADR | Summary | Primary Enforcement Points |
 |---|---|---|---|
 | **Single committed bundle** | [single-bundle-cross-harness-plugin.md](chochin/adr/single-bundle-cross-harness-plugin.md) | One Node 18+ ESM bundle (`plugins/chochin/lib/chochin.mjs`) + shared skills + thin provider manifests; no per-repo vendoring or POSIX wrapper scripts. | `scripts/build.ts`, `src/core/runtime.ts`, `.github/workflows/ci.yml` |
-| **Compute → enqueue → flush hook core** | [briefed-just-in-time-across-harnesses.md](chochin/adr/briefed-just-in-time-across-harnesses.md) | One generalized `HookEngine` serves inline (Claude) and deferred (`agy`) harnesses via pluggable `BriefingSource`s, locked atomic session state, two-pass deduplicated scoped rules, and a one-time `PreEdit` safety net. | `src/hooks/engine.ts`, `src/hooks/briefing.ts`, `src/hooks/state.ts`, `src/hooks/rules.ts` |
+| **Briefed just in time, within a budget** | [briefed-just-in-time-within-a-budget.md](chochin/adr/briefed-just-in-time-within-a-budget.md) | One `HookEngine` briefs reads, pauses first edits, and checks shell changes, inline (Claude) or deferred (`agy`), each hook output within one budget. | `src/hooks/engine.ts`, `src/hooks/briefing.ts`, `src/hooks/state.ts`, `src/hooks/snapshot.ts`, `src/hooks/sources/adr.ts` |
 | **Hooks fail open** | [hooks-fail-open.md](chochin/adr/hooks-fail-open.md) | Every adapter catches all runtime errors, exits `0`, and emits harness-valid no-op output (`""` on Claude; `{"decision":"allow"}` / `{}` on `agy`). Repos without `.chochin.yaml` are silent no-ops. | `src/hooks/adapters/base.ts`, `src/hooks/adapters/agy.ts`, `src/core/fs.ts` |
-| **Checked at handover & CI, not commit** | [checked-at-handover-not-commit.md](chochin/adr/checked-at-handover-not-commit.md) | The `Stop` hook runs `LintStopCheck` and `LongCommentStopCheck` on dirty repos (blocking at most once per turn); CI runs `lint`; full-repo marker scans use `git grep -n -I -E -z` + JS scan for untracked files. | `src/hooks/engine.ts`, `src/hooks/checks/`, `src/scan/markers.ts`, `src/scan/comments.ts` |
+| **Checked at handover & CI; comments in own files** | [checked-at-handover-comments-in-own-files.md](chochin/adr/checked-at-handover-comments-in-own-files.md) | `Stop` lints dirty repos and checks long comments only in the session's own files, blocking at most once per turn; CI runs `lint`. | `src/hooks/engine.ts`, `src/hooks/checks/`, `src/scan/markers.ts`, `src/scan/comments.ts` |
 | **Permanent slugs & sibling tags** | [records-named-by-permanent-slugs.md](chochin/adr/records-named-by-permanent-slugs.md) | Records live under `docs/chochin/adr/<slug>.md` with sibling `docs/chochin/tags.yaml` (both overridable); filenames are permanent hyphenated slugs, never auto-numbered. | `src/core/config.ts`, `src/records/record.ts`, `src/records/repository.ts`, `src/records/lint.ts` |
 | **Closed tag vocabulary & shared stemming** | [closed-tag-vocabulary.md](chochin/adr/closed-tag-vocabulary.md) | Records carry 1–3 tags from `tags.yaml`; `search` and `tags suggest` share whole-word stemmed matching (`buildStemSet`, `wordForms`, `matchesTerm`) with camelCase splitting and `## Reuse` boosting. | `src/vocab/stem.ts`, `src/vocab/vocabulary.ts`, `src/records/search.ts` |
 
@@ -60,7 +60,7 @@ flowchart TB
 
         subgraph L4_ORCH["Core Hook Orchestration"]
             H_ENG["engine.ts (HookEngine, createDefaultHookEngine)"]
-            H_BRIEF["briefing.ts (BriefingSource, enqueue, claimUnseen, renderBriefing, flush)"]
+            H_BRIEF["briefing.ts (BriefingSource, Budget, enqueue, fitItems, renderBriefing, flush)"]
             H_STATE["state.ts (ISessionStore, FileSessionStore, PendingItem)"]
             H_WS["workspace.ts (locateRepos, canonicalDirs)"]
             H_SHELL["shell.ts (parseShellCommand, isChochinExecutable)"]
@@ -131,11 +131,12 @@ flowchart TB
         C_CFG["config.ts (findRoot, locate, readConfig, config, isSkippedPath)"]
         C_GIT["git.ts (git, repoRoot, reposUnder, listFiles, gitGrep)"]
         C_FS["fs.ts (readTextFile, parseFrontmatter, YAML_STYLE)"]
-        C_PATH["paths.ts (toPosix, normalizeRepoPath, isWithinRoot, resolveRealPath)"]
+        C_PATH["paths.ts (toPosix, normalizeRepoPath, isWithinRoot, resolveFrom, resolveRealPath)"]
         C_ERR["errors.ts (CliError)"]
         C_REG["regex.ts (escapeRegExp)"]
         C_RUN["runtime.ts (bundlePath)"]
-        C_USE["usage.ts (USAGE, readCommands)"]
+        C_SDIR["state-dir.ts (resolveStateDir, existingStateDir)"]
+        C_USE["usage.ts (USAGE, renderUsage, readCommands)"]
         C_PICO["picomatch.d.ts (ambient module types)"]
 
         C_CFG --> C_GIT
@@ -177,12 +178,13 @@ Every source file in `src/` and `scripts/build.ts`:
 | `src/core/config.ts` | `.chochin.yaml` discovery, schema validation, defaults, per-path repo location, and `skip` checks. | `CONFIG_FILE`, `DEFAULT_RECORDS`, `DEFAULT_TAGS`, `COMMENT_DEFAULTS`, `CommentsConfig`, `ChochinConfig`, `ConfigResult`, `LocatedPath`, `findRoot`, `locate`, `readConfig`, `config`, `recordDir`, `tagsFile`, `commentSettings`, `isSkippedPath` | Module-level `Map<string, CacheEntry>` keyed by `realpathSync.native(root)`, invalidated on `(mtimeMs, size)`; `comments.rule` existence on disk is checked fresh every call. |
 | `src/core/errors.ts` | Typed CLI error carrying process exit code (`1` domain/runtime error, `2` usage/argument error). | `CliError` | Stateless. |
 | `src/core/fs.ts` | TOCTOU-safe UTF-8 file reading (skips missing/non-regular files and binaries with NUL in first 8 KB) and Markdown YAML frontmatter splitting. | `YAML_STYLE`, `FrontmatterResult`, `readTextFile`, `parseFrontmatter` | Stateless. |
-| `src/core/git.ts` | Thin synchronous `execFileSync("git", ...)` wrappers (`256 MB` maxBuffer), repo tree walking, and `git grep -n -I -E -z`. | `GitGrepMatch`, `git`, `repoRoot`, `reposUnder`, `listFiles`, `untrackedFiles`, `resolveHead`, `mergeBase`, `changedFiles`, `filesAt`, `showAt`, `gitGrep` | Module-level `rootCache` (`Map<string, string>`) memoizing canonical `realpathSync.native(cwd)` → git toplevel (re-validated via `existsSync(join(cached, ".git"))`). |
-| `src/core/paths.ts` | Cross-platform (Linux/macOS/Windows) path normalization, root containment check, and realpath resolution for existing and not-yet-created paths. | `toPosix`, `normalizeRepoPath`, `isWithinRoot`, `existingDir`, `resolveRealPath` | Stateless. |
+| `src/core/git.ts` | Thin synchronous `execFileSync("git", ...)` wrappers (`256 MB` maxBuffer, every call with `--no-optional-locks` so read-only calls never take `index.lock`, and `-c core.fsmonitor=false` so no fsmonitor hook from a repo's config runs; content filters such as git-lfs stay on, so `Stop`'s `git status` and diff still run a repo's clean filters, while the shell checks' `git ls-files` runs none; the comment check's diff passes `--no-ext-diff` and `--no-textconv`, so textconv is off and its hunks number the file's own lines), repo tree walking, and `git grep -n -I -E -z`. | `GitGrepMatch`, `git`, `repoRoot`, `reposUnder`, `listFiles`, `untrackedFiles`, `resolveHead`, `mergeBase`, `changedFiles`, `filesAt`, `showAt`, `gitGrep` | Module-level `rootCache` (`Map<string, string>`) memoizing canonical `realpathSync.native(cwd)` → git toplevel (re-validated via `existsSync(join(cached, ".git"))`). |
+| `src/core/paths.ts` | Cross-platform (Linux/macOS/Windows) path normalization, root containment check, resolving a path against a given base (none: a relative path names nothing), and realpath resolution for existing and not-yet-created paths. | `toPosix`, `normalizeRepoPath`, `isWithinRoot`, `resolveFrom`, `existingDir`, `resolveRealPath` | Stateless. |
 | `src/core/picomatch.d.ts` | Ambient TypeScript type definitions for the `picomatch` package. | `PicomatchOptions`, `Matcher`, default `picomatch` | Compile-time types only. |
 | `src/core/regex.ts` | Literal string escaping for dynamic `RegExp` construction. | `escapeRegExp` | Stateless. |
+| `src/core/state-dir.ts` | The hook state directory (`CHOCHIN_STATE_DIR`, else a private per-user dir under the OS temp dir) and its safety checks (no symlink, owned by the user, not group/world-writable on POSIX); in `core/` so `records/breadth.ts` can read it without importing `hooks/`. | `resolveStateDir`, `existingStateDir`, `getErrnoCode` | Stateless. |
 | `src/core/runtime.ts` | Resolves the absolute filesystem path of `plugins/chochin/lib/chochin.mjs` whether running from TypeScript source or inside the built bundle. | `bundlePath` | Stateless. |
-| `src/core/usage.ts` | Single source of truth for CLI help text (`USAGE`) and filtered read-command extracts embedded into `SessionStart` briefings. | `USAGE`, `readCommands` | Stateless constant. |
+| `src/core/usage.ts` | Single source of truth for CLI help text (`USAGE`, rendered by `renderUsage` with the hook events and harnesses filled in) and filtered read-command extracts embedded into `SessionStart` briefings. | `USAGE`, `renderUsage`, `readCommands` | Stateless constant. |
 
 #### Layer 2a — `src/vocab/` (Imports only `src/core/`)
 
@@ -202,32 +204,36 @@ Every source file in `src/` and `scripts/build.ts`:
 
 | File | Responsibility | Key Exports | State / Caching |
 |---|---|---|---|
-| `src/records/record.ts` | Domain entity for a single ADR Markdown file: fence-aware `# Title` and `## Section` parser, typed frontmatter accessors, first-sentence `summary`, guidance-stripped `prose`, and canonical-order YAML serializer (`serializeFrontmatter`, `serialize`). | `STATUSES`, `RecordStatus`, `FRONTMATTER_KEYS`, `Section`, `Exemplar`, `sectionContent`, `isRecordStatus`, `AdrRecord` | Immutable-style parsed entity (`sections` mutable for `resolve`/`deprecate`). |
+| `src/records/record.ts` | Domain entity for a single ADR Markdown file: fence-aware `# Title` and `## Section` parser, typed frontmatter accessors, the one-line `summary` (`summaryLine`: first sentence outside code spans, capped at `SUMMARY_MAX`), guidance-stripped `prose`, and canonical-order YAML serializer (`serializeFrontmatter`, `serialize`). | `STATUSES`, `RecordStatus`, `FRONTMATTER_KEYS`, `Section`, `Exemplar`, `sectionContent`, `isRecordStatus`, `summaryLine`, `SUMMARY_MAX`, `AdrRecord` | Immutable-style parsed entity (`sections` mutable for `resolve`/`deprecate`). |
 | `src/records/repository.ts` | Aggregate persistence and lifecycle mutations for ADR files: `loadAll`, `find`, `create`, `setFields`, `supersede`, `resolve`, `deprecate`, `mergeTag`, `removeTag`. | `CreateRecordOptions`, `SetFieldsOptions`, `SetFieldsResult`, `MergeTagResult`, `RecordRepository` | Stateless wrapper over `root`; reads/writes disk directly. |
 | `src/records/validate.ts` | Reusable validation rules for `scope` globs (must match at least one repo file) and `exemplars` (max 3, path must exist, optional `symbol` must match whole word in file). | `MAX_TAGS`, `scopeErrors`, `exemplarErrors` | Stateless. |
-| `src/records/search.ts` | Status/tag filtering, chronological `list`, and weighted offline `search` combining stemmed heading/section hits with `Vocabulary.tagsForWord` synonym expansion. | `DEFAULT_STATUSES`, `STALE_STATUSES`, `RecordFilter`, `SearchMatch`, `newestFirst`, `list`, `search` | Stateless. |
-| `src/records/match.ts` | Matches files or git diffs against ADR `scope` globs and in-code markers (`applicableTo`, `applicableToDiff`), classifies PR record transitions (`changedRecords`), expands directory paths (`expandPaths`), and locates all marker references (`refs`). | `Applicable`, `StaleMarker`, `ApplicableResult`, `RecordChange`, `ChangedRecord`, `expandPaths`, `applicableTo`, `applicableToDiff`, `changedRecords`, `refs` | Stateless. |
+| `src/records/search.ts` | Status/tag filtering, chronological `list`, and weighted offline `search` combining stemmed heading/section hits with `Vocabulary.tagsForWord` synonym expansion, each word's points weighted by its rarity `ln(1 + N / df)`. | `DEFAULT_STATUSES`, `STALE_STATUSES`, `RecordFilter`, `SearchMatch`, `newestFirst`, `list`, `search` | Stateless. |
+| `src/records/match.ts` | Matches files or git diffs against ADR `scope` globs and in-code markers (`applicableTo`, `applicableToDiff`; with `nameFiles` a scope reason names the files its glob matched), classifies PR record transitions (`changedRecords`), expands directory paths (`expandPaths`), and locates all marker references (`refs`). | `Applicable`, `ApplicableOptions`, `StaleMarker`, `ApplicableResult`, `RecordChange`, `ChangedRecord`, `expandPaths`, `applicableTo`, `applicableToDiff`, `changedRecords`, `refs` | Stateless. |
 | `src/records/lint.ts` | Full repository validator checking `.chochin.yaml`, `tags.yaml`, every record's slug/frontmatter/tags/links/pointers/sections, all code markers, unused tags, and optional `--base <ref>` slug permanence & `## Decision` drift. | `Finding`, `LintResult`, `LintOptions`, `lint` | Stateless. |
+| `src/records/breadth.ts` | Breadth of a record's scope: tracked files (`git ls-files`) its globs match, for specific-first briefing order. | `scopeBreadths`, `breadthOf`, `resetBreadthCache` | Cached by HEAD per scope, in memory and under `<stateDir>/breadth/` (`existingStateDir` from `src/core/state-dir.ts`). |
 | `src/records/format.ts` | Presentation formatters for one-line summaries (`formatLine`), stale marker descriptors (`formatStaleTarget`), `chochin for` CLI output (`formatApplicable`), and PR comment Markdown (`formatMarkdown`). | `formatLine`, `formatStaleTarget`, `formatMarkdown`, `formatApplicable` | Stateless. |
 
 #### Layer 4 — `src/hooks/` (Imports `core/`, `vocab/`, `scan/`, `records/`)
 
 | File | Responsibility | Key Exports | State / Caching |
 |---|---|---|---|
-| `src/hooks/briefing.ts` | Shared hook domain types (`HarnessName`, `HookEvent`, `HarnessContext`, `SessionScope`, `BriefingSource`) and queue mechanics (`enqueue`, `claimUnseen`, `renderBriefing`, `flush`). | `HarnessName`, `HookEvent`, `DeliveryMode`, `BriefingMode`, `HarnessContext`, `SessionScope`, `BriefingInput`, `BriefingContribution`, `BriefingRenderOptions`, `BriefingSource`, `enqueue`, `claimUnseen`, `renderBriefing`, `flush` | Pure functions operating on `SessionState`. |
-| `src/hooks/state.ts` | `ISessionStore` interface, `SessionState` / source-owned open `PendingItem` (`{ sourceId, keys, data }`) schemas, and `FileSessionStore` with lockdir mutual exclusion, stale-lock recovery, atomic tmp+rename, and no-op write skipping. | `PendingItem`, `SessionState`, `ISessionStore`, `FileSessionStore`, `seen`, `noteKnown` | On-disk JSON per `scopeKey` hash under `CHOCHIN_STATE_DIR` or `<tmpdir>/chochin-<uid>/`. |
+| `src/hooks/briefing.ts` | Shared hook domain types (`HookEvent`, `HarnessContext`: `cliCmd`, `cliOnPath`, `skillName`, `delivery`, `nativeRuleDirs`, `budget`, naming no harness; `SessionScope`, `BriefingSource`) and queue mechanics under the per-output budget (`enqueue`, `renderBriefing`, `fitItems`, `settle`, `deliver`, `flush`); renders get the agent's `shown` set (`BriefingRenderOptions.shown`) so once-per-agent guidance is not repeated, `renderBriefing` adding each source's rendered `marks` to it before the next source renders (one output tells the guidance once), and `settle` marks an item's `marks` with its keys. | `HookEvent`, `DeliveryMode`, `BriefingMode`, `HarnessContext`, `SessionScope`, `BriefingInput`, `BriefingContribution`, `BriefingRenderOptions`, `BriefingSource`, `Budget` (from `HarnessContext.budget`), `Fitted`, `enqueue`, `unseen`, `renderBriefing`, `fitItems`, `settle`, `deliver`, `flush` | Pure functions operating on `SessionState`. |
+| `src/hooks/state.ts` | `ISessionStore` interface, `SessionState` / source-owned open `PendingItem` (`{ sourceId, keys, marks?, data }`: `keys` deduplicate, `marks` are marked shown with the item without deduplicating it) schemas, and `FileSessionStore` with lockdir mutual exclusion, stale-lock recovery, atomic tmp+rename, and no-op write skipping. | `PendingItem`, `ShellSnapshot`, `SessionState`, `ISessionStore`, `FileSessionStore`, `seen`, `noteKnown`, `noteFiles`, `filesNoted` | On-disk JSON per `scopeKey` hash under `CHOCHIN_STATE_DIR` or `<tmpdir>/chochin-<uid>/`. |
 | `src/hooks/workspace.ts` | Deduplicates workspace directories via `realpathSync.native` and locates opted-in Chochin repos at or up to 2 levels below workspace dirs. | `LocatedRepo`, `canonicalDirs`, `locateRepos` | Stateless. |
-| `src/hooks/shell.ts` | Quote-, escape-, redirect-, heredoc-, subshell-, and `cd`-aware shell command tokenizer extracting existing read files and ADR slugs passed to `chochin` CLI invocations. | `ParsedShellCommand`, `ParseShellOptions`, `isChochinExecutable`, `parseShellCommand` | Stateless per command. |
-| `src/hooks/rules.ts` | Two-pass scoped rule loader & matcher across `.claude/rules` (`paths`) and `.agents/rules` (`trigger: glob` + brace-safe `splitGlobs`), deduplicating mirrored/symlinked rules by stripped-body SHA-256 hash and canonical realpath. | `RULES_SOURCE_ID`, `CLAUDE_RULES_DIR`, `RuleMatchOptions`, `RuleMatchResult`, `splitGlobs`, `matchScopedRules` | Stateless (re-reads rule files per hook invocation; per-file errors isolated). |
-| `src/hooks/engine.ts` | Harness-agnostic lifecycle orchestrator implementing `onSessionStart`, `onPostRead`, `onPreEdit`, `onPreInvocation`, and `onStop`, plus `createDefaultHookEngine` factory. | `SessionStartParams`, `PostReadParams`, `PreEditParams`, `PreEditDecision`, `PreInvocationParams`, `StopParams`, `StopDecision`, `HookEngine`, `createDefaultHookEngine` | Delegates persistence to `ISessionStore`. |
-| `src/hooks/sources/adr.ts` | `BriefingSource` (`id: "adr"`, `appliesOn: ["read", "edit"]`) collecting unseen applicable ADRs & stale markers and rendering read/edit briefing blocks. | `AdrBriefingSource` | Stateless. |
-| `src/hooks/sources/rules.ts` | `BriefingSource` (`id: "rules"`, `appliesOn: ["read"]`) wrapping `matchScopedRules` (suppressing `nativeRuleDirs` on shell reads) and rendering rule bodies. | `ScopedRuleBriefingSource` | Stateless. |
+| `src/hooks/powershell.ts` | Small PowerShell read classifier for Claude Code's PowerShell tool: only `Get-Content` (`gc`, `cat`, `type`), `Select-String` printing lines and `git diff`/`git show` with content are reads; follows `Set-Location`, skips redirection targets; a `chochin show`/`new` (`chochin`, `node …/chochin.mjs`, `npx chochin`, after `&`) makes its slugs known by repo through `chochinArgStart`/`extractChochinSlugs` from `shell.ts`, its `-C` resolved against the current directory. `Get-Content` without a line count (`-TotalCount`, `-Head`, `-First`, `-Tail`, `-Last`) and not piped on is a whole view (`wholeFiles`). No PowerShell parser. | `parsePowerShellCommand` | Stateless per command. |
+| `src/hooks/grep.ts` | Files grep-style output lines name (`<path>:<n>:`, `<path>:`, `<path>-<n>-` context lines), tried against each base directory: the output of a shell `grep -r`/`rg`/`git grep`, and Claude Code's Grep as its adapter reads it. | `contentLineFiles` | Stateless per call. |
+| `src/hooks/shell.ts` | Quote-, escape-, redirect-, heredoc-, subshell-, and `cd`-aware shell command tokenizer extracting the existing files a command reads (an allow-list of content commands: `cat`, `head`, `tail`, `less`, `more`, `nl`, `bat`, `sed`, `awk`, `cut`, `sort`, `uniq`, `diff`, `jq`, `xxd`, `od`, `strings`, `tac`, `column`, `grep`/`rg` printing lines, git printing content; everything else, from `ls` and `cp` to test runners, linters, interpreters and build tools, is not a read; `env`, `sudo`, `time`, `nice`, `timeout` and `xargs` are classified by the command they run, and a command after `then`, `do`, `else`, `elif`, `if`, `while`, `until`, `{` or `!` by its own word) and ADR slugs passed to `chochin show` / `chochin new` (the commands that show or write a record whole; `refs`, `set` and the status commands mark nothing). Arguments are taken as the shell would expand them (`expandBraces`, `expandGlob`; a quoted word as written; a pattern that matches nothing passed as written, as bash does; `**/` as zero or more directories with `ParseShellOptions.globstar`, which the adapter sets, else as `*`), git's against its `-C` directory and `<rev>:<path>` as its path; a search (`grep`, `rg`, `git grep`) takes its files from the command's output when the adapter passes it (`ParseShellOptions.stdout`, `""` meaning it printed nothing: grep-style lines via `contentLineFiles`, limited to the files given when a list or glob was given; one named file, or several with `-h`/`--no-filename`, when it printed anything; its arguments when the output is unknown), and a whole-tree patch (`git diff`, `git show <rev>`, `git log -p`) from `+++ b/<path>` headers via `diffHeaderFiles`. `wholeFiles` names the files shown whole (`cat`, `bat`, `less`, `more` not piped on), the only shell views that make a record file known. | `ParsedShellCommand`, `ParseShellOptions`, `isChochinExecutable`, `chochinArgStart`, `extractChochinSlugs`, `parseShellCommand`, `expandBraces`, `expandGlob`, `diffHeaderFiles` | Stateless per command. |
+| `src/hooks/snapshot.ts` | Which files a shell call changed: after it, `git ls-files -z --cached --others --exclude-standard` per root (read-only, no index lock) and an `lstat` of each listed file; those whose later of mtime and ctime is at or after the call's start time changed (a whole-second or two-second stamp is compared with the start time rounded down to that unit, a finer one exactly, less 20 ms of clock slack; one listing serves several start times of a root); opted-in roots of paths named in a command. | `fileTimes`, `changedSince`, `commandRoots` | Stateless (start times and roots live in agent state under `shell`; a background command's in session state under `background`). |
+| `src/hooks/rules.ts` | Two-pass scoped rule loader & matcher across `.claude/rules` (`paths`) and `.agents/rules` (`trigger: glob` + brace-safe `splitGlobs`), deduplicating mirrored/symlinked rules by stripped-body SHA-256 hash and canonical realpath; each item carries the rule's title (first heading, else `description`); with `brief` (a partial read) an item is the compact line under its own `rulebrief` key, which the full item marks. | `RULES_SOURCE_ID`, `CLAUDE_RULES_DIR`, `RuleMatchOptions`, `RuleMatchResult`, `splitGlobs`, `matchScopedRules` | Stateless (re-reads rule files per hook invocation; per-file errors isolated). |
+| `src/hooks/engine.ts` | Harness-agnostic lifecycle orchestrator implementing `onSessionStart`, `onPostRead`, `onPreEdit` (pause or first-write reminder), `onPreShell`, `onShellCall` (one call for a finished shell call: `onBackgroundShell` when it went on in the background, else `onPostShell`'s comparison, then the read briefing, each failing open on its own, under one budget), `onPreInvocation`, and `onStop` (compares the shell calls no post hook compared, namely ended background commands and held foreground calls unless `idle` is false, then the stop checks at a handover that is not a continuation, a continuation counting only without a `stopTurnKey`, since with one the `lastStopBlock` signature blocks once per turn and dirty repos; a Stop that may not block queues the messages), plus `createDefaultHookEngine` factory. Appends two internal sources: shell-change messages and notes. | `SessionStartParams`, `PostReadParams`, `PreEditParams`, `PreEditDecision`, `PreShellParams`, `PostShellParams`, `PostShellResult`, `ShellCallParams`, `ShellCallResult`, `BackgroundShellParams`, `ShellKind`, `PreInvocationParams`, `StopParams`, `StopDecision`, `HookEngine`, `createDefaultHookEngine` | Delegates persistence to `ISessionStore`. |
+| `src/hooks/sources/adr.ts` | `BriefingSource` (`id: "adr"`, `appliesOn: ["read", "edit"]`) collecting unseen applicable ADRs & stale markers, specific first (marker matches, undecided, then by scope breadth; broad scope-only records on a read only when the file mentions a tag keyword by the shared stemmed matcher `buildStemSet`/`matchesTerm`, per `briefing.broad-files`), and rendering read/edit briefing blocks; the guidance after the records is told once per agent (`GUIDANCE_KEYS`, carried as item `marks`); each reason names what matched: a marker's file and line, and on a read or a several-file shell change the files a scope glob matched (`applicableTo(..., { nameFiles })`, at most two named). | `AdrBriefingSource`, `GUIDANCE_KEYS`, `recordKey`, `staleKey` | Stateless. |
+| `src/hooks/sources/rules.ts` | `BriefingSource` (`id: "rules"`, `appliesOn: ["read"]`) wrapping `matchScopedRules` (`nativeRuleDirs` counting only for a file opened whole, not for a shell read or content-mode Grep) and rendering rule bodies; a rule for a file seen in part (`BriefingInput.partial`: a shell read or content-mode Grep) is rendered as its path and title, and one that passes the budget by itself as its path and title with a request to read it (`compact`). | `ScopedRuleBriefingSource` | Stateless. |
 | `src/hooks/checks/base.ts` | Pluggable `StopCheck` and `PreparedStopCheck` interfaces separating lock-free scanning from atomic lock-time key claiming. | `StopCheckInput`, `PreparedStopCheck`, `StopCheck` | Interface definitions only. |
 | `src/hooks/checks/lint.ts` | `StopCheck` (`id: "lint"`) running `lint(root)` on dirty repos (never deduplicated across turns — `flagKeys: []`). | `LintStopCheck` | Stateless. |
-| `src/hooks/checks/comments.ts` | `StopCheck` (`id: "comments"`) running `changedComments(root, "HEAD", near)` when `comments:` is enabled, deduplicating each comment block once per session via `seen(root, blockKey(b))`. | `LongCommentStopCheck` | Stateless (dedupe state stored in `SessionState.flagged`). |
+| `src/hooks/checks/comments.ts` | `StopCheck` (`id: "comments"`) running `changedComments(root, "HEAD", near, files)` over the session's own files when `comments:` is enabled, deduplicating each comment block once per session via `seen(root, blockKey(b))`. | `LongCommentStopCheck` | Stateless (dedupe state stored in `SessionState.flagged`). |
 | `src/hooks/adapters/base.ts` | `HookRunner` interface and `BaseHarnessAdapter<TInput>` abstract class implementing the fail-open `runFromStdin(event)` template method. | `HookRunner`, `BaseHarnessAdapter` | Holds `HookEngine` reference. |
-| `src/hooks/adapters/claude.ts` | Thin Claude Code adapter (`delivery: "inline"`, `nativeRuleDirs: [".claude/rules"]`, snake_case stdin/stdout, `CLAUDE_ENV_FILE` shell function injection via `defineCommand`). | `ClaudeToolInput`, `ClaudeHookInput`, `ClaudeAdapterOptions`, `claudeContext`, `claudeScope`, `defineCommand`, `ClaudeAdapter` | Holds `HookEngine` and `HarnessContext`. |
-| `src/hooks/adapters/agy.ts` | Thin Antigravity (`agy`) adapter (`delivery: "deferred"`, `nativeRuleDirs: []`, camelCase stdin/stdout, `injectSteps`, `quotePath`, strict `Stop` guards). | `AgyToolCall`, `AgyHookInput`, `AgyAdapterOptions`, `quotePath`, `agyContext`, `agyScope`, `AgyAdapter` | Holds `HookEngine` and `HarnessContext`. |
+| `src/hooks/adapters/claude.ts` | Thin Claude Code adapter (`delivery: "inline"`, `nativeRuleDirs: [".claude/rules"]`, `budget` 9,000 below the 10,000-char hook cap, snake_case stdin/stdout; `CLAUDE_ENV_FILE` shell function injection via `defineCommand`, except on Windows, where PowerShell is the primary shell and the context's `cliCmd` is `node "<bundle>"` with `cliOnPath: false`; `subagent-start` answers `SubagentStart` with the session orientation; `post-failure` answers `PostToolUseFailure` with context only; Bash and PowerShell are the shell tools, their `tool_response.stdout` (empty included; `""` on `post-failure`, which carries none) the output a shell read's search files come from, `globstar` from the hook's `SHELL`; Grep a read in content mode, its files parsed by `grepReadFiles`; `Stop` passes the ids `background_tasks` lists as running, or none when the field is missing, `stop_hook_active` as `alreadyContinuing`, and `prompt_id` as `stopTurnKey`, so the engine reads the flag only without one; the `PreToolUse` shell matcher names `Monitor` so a Monitor command arrives as itself and is ignored). | `ClaudeToolInput`, `ClaudeHookInput`, `ClaudeAdapterOptions`, `CLAUDE_BUDGET`, `claudeContext`, `shellGlobstar`, `grepReadFiles`, `claudeScope`, `runningTaskIds`, `defineCommand`, `ClaudeAdapter` | Holds `HookEngine` and `HarnessContext`. |
+| `src/hooks/adapters/agy.ts` | Thin Antigravity (`agy`) adapter (`delivery: "deferred"`, `nativeRuleDirs: []`, `cliOnPath: false`, `budget` 9,000 until agy's own limit is known, `globstar: false`, camelCase stdin/stdout, `injectSteps`; `Stop` maps `continuationActive` (else, when it is absent, `executionNum > 0`) to `alreadyContinuing`, `lastUserInput` to `stopTurnKey`, `terminationReason` to `handover`, `fullyIdle` to `idle`; a `run_command`'s output is its PostToolUse `result` without the `Command exited with code N.` / `Command output:` lines, `agyShellOutput`). | `AgyToolCall`, `AgyHookInput`, `AgyAdapterOptions`, `AGY_BUDGET`, `quotePath`, `agyContext`, `agyScope`, `agyShellOutput`, `AgyAdapter` | Holds `HookEngine` and `HarnessContext`. |
 | `src/hooks/adapters/index.ts` | Adapter registry (`ADAPTER_REGISTRY`), type guards (`isHarnessName`, `isHookEvent`), and factory (`createHarnessAdapter`). | `HARNESS_NAMES`, `HOOK_EVENTS`, `isHarnessName`, `isHookEvent`, `createHarnessAdapter`, re-exports of adapters/interfaces | Static registry map. |
 
 #### Layer 5 & Build — `src/cli/` and `scripts/`
@@ -335,6 +341,7 @@ classDiagram
         +BriefingMode[] appliesOn
         +collect(input) BriefingContribution
         +render(items) string
+        +compact(item) PendingItem
     }
 
     class StopCheck {
@@ -360,13 +367,17 @@ classDiagram
         +onSessionStart(params, ctx) string
         +onPostRead(params, ctx) string
         +onPreEdit(params, ctx) PreEditDecision
+        +onPreShell(params) void
+        +onPostShell(params, ctx) PostShellResult
+        +onBackgroundShell(params) boolean
+        +onShellCall(params, ctx) ShellCallResult
         +onPreInvocation(params, ctx) string
         +onStop(params, ctx) StopDecision
     }
 
     class HookRunner {
         <<interface>>
-        +HarnessName name
+        +string name
         +runFromStdin(event) void
     }
 
@@ -457,7 +468,7 @@ superseded-by: null              # Slug replacing this record (non-null iff stat
 ## Context
 ...
 ## Decision
-First sentence becomes `record.summary` for accepted/superseded/deprecated records.
+First sentence becomes `record.summary` for accepted/superseded/deprecated records (a sentence never ends inside a code span; the line is capped at `SUMMARY_MAX` chars at a word boundary).
 ## Why
 ...
 ## Consequences
@@ -520,7 +531,7 @@ File path per `scopeKey`:
       "keys": ["/abs/repo\u0000hooks-fail-open"],
       "data": {
         "entry": "adr",
-        "line": "  hooks-fail-open  [accepted]  A hook that fails lets the agent carry on — ...  (docs/chochin/adr/hooks-fail-open.md; scope src/hooks/adapters/**)",
+        "line": "  hooks-fail-open  [accepted]  A hook that fails lets the agent carry on — ...  (docs/chochin/adr/hooks-fail-open.md; scope src/hooks/adapters/** matches src/hooks/adapters/claude.ts)",
         "status": "accepted"
       }
     },
@@ -571,51 +582,89 @@ sequenceDiagram
     Adapter->>Adapter: beforeStdin -> defineCommand(CLAUDE_ENV_FILE)
     Adapter->>Engine: onSessionStart({scope, workspaceDirs, isCompact}, ctx)
     opt source === "compact"
-        Engine->>Store: clearAgent(agentKey)
+        Engine->>Store: clearAgent(agentKey) (shown and pending; held shell start times stay)
     end
     Engine->>Engine: locateRepos(workspaceDirs) + format orientation
     Engine-->>Adapter: orientation text
     Adapter-->>CC: stdout {hookSpecificOutput: {hookEventName: "SessionStart", additionalContext}}
+    Note right of Adapter: SubagentStart: the same orientation as {hookEventName: "SubagentStart", additionalContext}, clearing nothing
 
-    Note over CC,Store: 2. PostToolUse (Read / Bash)
-    CC->>Adapter: stdin JSON {session_id, agent_id, tool_name, tool_input, cwd}
-    Adapter->>Engine: onPostRead({scope, files or shellCommand, cwd}, ctx)
-    opt tool_name === "Bash"
-        Engine->>Engine: parseShellCommand(command, cwd) -> files + knownSlugsByRoot
+    Note over CC,Store: 2. PreToolUse Bash|PowerShell|Monitor, then PostToolUse (Read / Grep / Bash / PowerShell) or PostToolUseFailure (Bash / PowerShell)
+    CC->>Adapter: PreToolUse Bash|PowerShell|Monitor {tool_name, tool_use_id, tool_input.command}
+    Adapter->>Engine: onPreShell (Bash / PowerShell only) -> agent state shell[tool_use_id] = {at: now, roots in play} [no git]
+    Note right of Adapter: Monitor gets no post hook, so it is named in the matcher only to arrive as itself and be ignored
+    CC->>Adapter: stdin JSON {session_id, agent_id, tool_name, tool_use_id, tool_input, cwd}
+    alt Bash / PowerShell
+        Adapter->>Engine: onShellCall({scope, toolUseId, taskId: tool_response.backgroundTaskId unless failed, command, shellKind, output: tool_response.stdout ("" on PostToolUseFailure), globstar, cwd}, ctx)
+        Engine->>Engine: budget = new Budget(ctx.budget) [one per hook output]
+        alt taskId (run_in_background, or moved there past its timeout or to deliver a message)
+            Engine->>Engine: onBackgroundShell -> session state background[taskId]
+        else
+            Engine->>Engine: onPostShell: changedSince(root, at) per root [git ls-files + lstat] -> update(sessionKey: note files) first, then edit-mode items, first-write reminders for the other files
+        end
+        Engine->>Engine: onPostRead(shellCommand, ...): parseShellCommand(command, cwd, {stdout, globstar}) or parsePowerShellCommand(command, cwd) -> files + wholeFiles + knownSlugsByRoot
+    else Read / Grep
+        opt tool_name === "Grep"
+            Adapter->>Adapter: grepReadFiles(tool_input, tool_response, cwd) [content mode only]
+        end
+        Adapter->>Engine: onPostRead({scope, files, search, cwd}, ctx)
     end
-    Engine->>Engine: locate(cwd, file) per path -> split record files into knownByRoot
+    Engine->>Engine: locate(cwd, file) per path -> record files seen whole (Read, cat/bat/less/more, Get-Content) into knownByRoot; record files seen in part dropped
     Engine->>Store: read(agentKey) [lock-free snapshot]
-    Engine->>Sources: collect(mode="read") [outside lock, nativeRuleDirs=[".claude/rules"] if !isShell]
+    Engine->>Sources: collect(mode="read") [outside lock, nativeRuleDirs=[".claude/rules"] only for a file opened whole (Read)]
     Sources-->>Engine: computedItems + silentShownKeys
-    Engine->>Store: update(agentKey, noteKnown + enqueue + flush) [short lock]
+    Engine->>Store: update(agentKey, noteKnown + enqueue + flush under budget) [short lock]
+    Note right of Store: Queued items first; what does not fit stays pending, unmarked
     Store-->>Engine: rendered briefing text (or null)
-    Adapter-->>CC: stdout {hookSpecificOutput: {hookEventName: "PostToolUse", additionalContext}} (or "")
+    Engine-->>Adapter: {block: shell-change message, notes: queued items + reminders, briefing}
+    Adapter-->>CC: stdout {decision: "block", reason, hookSpecificOutput: {hookEventName: "PostToolUse", additionalContext}} (or "")
+    Note right of Adapter: PostToolUseFailure: no decision; everything goes in additionalContext
 
     Note over CC,Store: 3. PreToolUse (Edit / Write / MultiEdit / NotebookEdit)
     CC->>Adapter: stdin JSON {session_id, agent_id, tool_input.file_path, cwd}
     Adapter->>Engine: onPreEdit({scope, files, cwd}, ctx)
     Engine->>Store: read(agentKey) + read(sessionKey) [lock-free]
     Engine->>Sources: AdrBriefingSource.collect(mode="edit") [outside lock, rules skipped]
-    Engine->>Store: update(sessionKey: add roots, clear lastStopBlock) + update(agentKey: claimUnseen -> shown)
+    Engine->>Store: update(agentKey: pause under budget) + update(sessionKey: add roots + files unless paused, clear lastStopBlock)
     alt unseen ADRs or stale markers found
-        Engine-->>Adapter: {deny: true, reason}
+        Engine-->>Adapter: {deny: true, reason: queued items + "Edit paused once" block}
         Adapter-->>CC: stdout {hookSpecificOutput: {hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason}}
-    else all already shown
-        Engine-->>Adapter: {deny: false, reason: ""}
+    else all already shown, first write to this file, a record not yet named in a reminder
+        Engine-->>Adapter: {deny: false, context: queued items + "Writing <file>: records in force: <records not yet named>"} [one budget; each record named once per agent]
+        Adapter-->>CC: stdout {hookSpecificOutput: {hookEventName: "PreToolUse", additionalContext}} [no permissionDecision]
+    else nothing new (every record in force already named)
         Adapter-->>CC: stdout ""
     end
 
     Note over CC,Store: 4. Stop
-    CC->>Adapter: stdin JSON {session_id, cwd, stop_hook_active}
-    Adapter->>Engine: onStop({scope, workspaceDirs, alreadyContinuing}, ctx)
+    CC->>Adapter: stdin JSON {session_id, cwd, prompt_id, stop_hook_active, background_tasks}
+    Adapter->>Engine: onStop({scope, workspaceDirs, alreadyContinuing: stop_hook_active, stopTurnKey: prompt_id (with a session), runningTasks: undefined when background_tasks is missing}, ctx)
+    opt foreground start times still held (a call cut off, e.g. cancelled: no post hook came)
+        Engine->>Engine: changedSince(one listing per repo) -> update(agentKey: drop them), update(sessionKey: note files)
+    end
+    opt background start times whose task is not listed as running
+        Engine->>Engine: changedSince(earliest time, one listing per repo) -> update(sessionKey: drop them, note files)
+    end
+    opt alreadyContinuing and no stopTurnKey (no prompt_id: the flag is set after any Stop hook's block)
+        Engine->>Store: update(agentKey: queue the shell-change messages + reminders for the next read or pause)
+        Adapter-->>CC: stdout ""
+    end
     Engine->>Store: read(sessionKey) -> merge homeRoots + snapshot.roots
-    Engine->>Engine: filter dirtyRepos via git status --porcelain
+    Engine->>Engine: filter dirtyRepos via git --no-optional-locks status --porcelain
+    Engine->>Engine: stopSig = sha256(stopTurnKey + dirtyRoots)[:24] when keyed
+    opt snapshot.lastStopBlock === stopSig (this turn already blocked on these repos, nothing written since)
+        Note right of Engine: checks skipped; only shell-change messages can block
+    end
     Engine->>Sources: LintStopCheck.prepare() + LongCommentStopCheck.prepare() [outside lock]
-    Engine->>Store: update(sessionKey: claim new comment flagKeys atomically)
-    alt lint errors or new long comments
-        Engine-->>Adapter: {block: true, reason}
+    Note right of Engine: one budget: lint lines (whole) reserved first
+    opt files changed by held foreground calls or ended background commands
+        Engine->>Store: update(agentKey: shell-change messages + reminders for the other files under the budget left; rest queued)
+    end
+    Engine->>Store: update(sessionKey: claim the comment flagKeys whose lines fit what is left; the rest wait for the next Stop; lastStopBlock = stopSig)
+    alt background shell-change message, lint errors or new long comments
+        Engine-->>Adapter: {block: true, reason: shell message + lint lines + comment lines}
         Adapter-->>CC: stdout {decision: "block", reason}
-    else clean or alreadyContinuing
+    else clean
         Adapter-->>CC: stdout ""
     end
 ```
@@ -639,7 +688,11 @@ sequenceDiagram
 
     Note over AGY,Store: 2. PostToolUse (read_file / view_file / run_command)
     AGY->>Adapter: stdin JSON {conversationId, toolCall, workspacePaths, cwd}
-    Adapter->>Engine: onPostRead({scope, files or shellCommand, cwd}, ctx)
+    alt run_command (start time stored at PreToolUse pre-shell, which answers {}, paired by toolCall.id or command hash; its roots from args.Cwd, else the input's cwd)
+        Adapter->>Engine: onShellCall({scope, toolUseId, command, output: result without its exit-code / output lines, globstar: false, cwd: args.Cwd ?? cwd}, ctx) -> enqueue shell-change items or reminders, unmarked, then the read
+    else read_file / view_file
+        Adapter->>Engine: onPostRead({scope, files, cwd}, ctx)
+    end
     Engine->>Engine: collect AdrBriefingSource + ScopedRuleBriefingSource [outside lock]
     Engine->>Store: update(agentKey, noteKnown + enqueue ONLY)
     Note right of Store: Items sit in state.pending (NOT marked shown yet)
@@ -648,9 +701,9 @@ sequenceDiagram
     alt Same-turn Edit BEFORE next PreInvocation
         AGY->>Adapter: PreToolUse (edit_file / write_file / replace_file_content)
         Adapter->>Engine: onPreEdit({scope, files, cwd}, ctx)
-        Engine->>Store: update(agentKey: record root, clear lastStopBlock, claimUnseen ADRs -> shown)
-        Adapter-->>AGY: {decision: "deny", reason: "Edit paused once..."}
-        Note right of Store: Claimed ADRs are now in shown so PreInvocation skips them
+        Engine->>Store: update(agentKey: record root + file, clear lastStopBlock, pause under budget)
+        Adapter-->>AGY: {decision: "deny", reason: queued items + "Edit paused once..."}
+        Note right of Store: Rendered items are now in shown; queued copies of paused records are dropped
     end
 
     Note over AGY,Store: 3. PreInvocation (before next model call)
@@ -661,16 +714,17 @@ sequenceDiagram
         Engine-->>Adapter: null (no lock acquired)
         Adapter-->>AGY: {}
     else pending items queued
-        Engine->>Store: update(agentKey, flush(state, sources, ctx))
-        Note right of Store: Drains pending minus shown -> moves keys to shown -> renders
+        Engine->>Store: update(agentKey, flush(state, sources, ctx, new Budget(ctx.budget)))
+        Note right of Store: Renders pending in order under the budget, marks only those shown, keeps the rest
+        Note right of Store: Queued first-write reminders name each record once per agent, however many files they cover
         Engine-->>Adapter: briefing text
         Adapter-->>AGY: {injectSteps: [{systemMessage: {systemMessage: text}}]}
     end
 
-    Note over AGY,Store: 4. Stop (guarded single-block-per-turn)
+    Note over AGY,Store: 4. Stop (single block per turn)
     AGY->>Adapter: stdin JSON {conversationId, workspacePaths, fullyIdle, continuationActive, executionNum, terminationReason, lastUserInput}
-    Adapter->>Adapter: Guard: allow if fullyIdle===false, continuationActive, executionNum>0, or terminationReason!=="NO_TOOL_CALL"
-    Adapter->>Engine: onStop({scope, workspaceDirs, stopTurnKey: lastUserInput}, ctx)
+    Adapter->>Engine: onStop({scope, workspaceDirs, alreadyContinuing: continuationActive if boolean, else executionNum>0, handover: terminationReason absent or "NO_TOOL_CALL", idle: fullyIdle, stopTurnKey: lastUserInput}, ctx)
+    Note right of Engine: idle false (a dev server runs) keeps held shell calls uncompared but skips no check; no handover queues what it finds and allows; a continuation is read only without a stopTurnKey (no conversationId)
     Engine->>Engine: stopSig = sha256(stopTurnKey + dirtyRoots)[:24]
     alt snapshot.lastStopBlock === stopSig
         Engine-->>Adapter: {block: false} (prevents infinite Stop loop)
@@ -685,8 +739,8 @@ sequenceDiagram
 ### Flow C — Session Locking, Multi-Repo & Subagent Isolation
 
 1. **Two-Scope State Isolation (`agentKey` vs `sessionKey`):**
-   - `agentKey` owns `shown` and `pending`. On Claude Code, `claudeScope()` sets `agentKey = "${session_id}\0${agent_id}"` when `agent_id` is present (subagents) and `sessionKey = session_id`. Each parallel subagent receives its own briefings independently. On `agy`, each subagent has its own `conversationId`, so `agentKey === sessionKey === conversationId`.
-   - `sessionKey` owns `roots`, `flagged`, and `lastStopBlock`. When a Claude subagent edits a file in another repo, `onPreEdit` records that repo in `sessionKey`'s `roots` so the parent session's `Stop` hook still validates it.
+   - `agentKey` owns `shown`, `pending`, and pending shell start times (`shell`, `{at, roots}` keyed by tool call id). On Claude Code, `claudeScope()` sets `agentKey = "${session_id}\0${agent_id}"` when `agent_id` is present (subagents) and `sessionKey = session_id`. Each parallel subagent receives its own briefings independently. On `agy`, `agentKey === sessionKey === conversationId`; whether an `agy` subagent gets a `conversationId` of its own, and so its own briefings and `Stop`, is not yet known until probed.
+   - `sessionKey` owns `roots`, `files` (per root, what the session wrote with edit tools or shell commands), `background` (start times of shell commands still running in the background, keyed by task id, so a subagent's command is compared at the parent's `Stop`; dropped after a day), `flagged`, and `lastStopBlock`. When a Claude subagent edits a file in another repo, `onPreEdit` records the repo and file on `sessionKey` so the parent session's `Stop` hook still validates it; a paused edit records nothing until it is sent again.
 2. **Per-Path Repo Resolution (`locate()`):**
    - Hooks never assume files belong to the session `cwd`. Every file path is resolved via `locate(baseCwd, file)`: finds the nearest existing ancestor directory (`existingDir`), canonicalizes with `realpathSync.native` (`resolveRealPath`), resolves the opted-in git root (`findRoot` checking `.chochin.yaml`), verifies containment (`isWithinRoot` — safely allowing filenames like `..env`), and normalizes slashes to POSIX `/`.
 3. **Lock-Free Compute + Short Atomic Lock:**
@@ -694,9 +748,10 @@ sequenceDiagram
    - `FileSessionStore.update()` acquires `<stateFile>.lock` via atomic `mkdirSync`, polls every `5 ms` using `Atomics.wait` (zero busy-wait CPU burn), recovers crashed locks older than `5000 ms` by atomically renaming the lock dir before removing it, and times out after `250 ms` by throwing (which `BaseHarnessAdapter.runFromStdin` catches to **fail open** without performing an unlocked write).
    - Inside the lock, state is re-read, mutated in memory (re-checking `shown`/`flagged`/`lastStopBlock` against live state so concurrent tool calls never double-brief), serialized, and **only written if `after !== before`**. Writes go to a `0o600` temp file renamed atomically over the target, retrying up to `5` times (`5 ms` backoff) on Windows `EPERM`/`EACCES`.
 4. **Two-Pass Scoped Rules & Mirror Deduplication (`src/hooks/rules.ts`):**
-   - **Pass 1 (`nativeRuleDirs`):** On non-shell reads (e.g. Claude `Read`), rules in `nativeRuleDirs` (`.claude/rules`) that match the touched files are **not injected** — instead their body-hash key (`rule:<sha256(trimmedBody)[:16]>`) and realpath key (`rulepath:<realPath>`) are added to `silentShownKeys`.
-   - **Pass 2 (all other rule dirs):** Matching rules from non-native directories (`.agents/rules` on Claude; both dirs on `agy` or on shell reads where `nativeRuleDirs` is cleared to `[]`) are injected only if neither their body-hash key nor realpath key is already in `shown`. Mirrored or symlinked rules between `.claude/rules` and `.agents/rules` are therefore never injected twice.
-   - `.agents/rules` strictly requires `trigger: glob` and parses `globs` with `splitGlobs()` (brace-depth-0 comma split so `**/*.{ts,tsx}, src/**/*.js` stays intact); `always_on`, `manual`, and frontmatter-less files are ignored.
+   - **Pass 1 (`nativeRuleDirs`):** On a file opened whole (e.g. Claude `Read`; not a shell read or content-mode Grep), rules in `nativeRuleDirs` (`.claude/rules`) that match the touched files are **not injected** — instead their body-hash key (`rule:<sha256(trimmedBody)[:16]>`) and realpath key (`rulepath:<realPath>`) are added to `silentShownKeys`.
+   - **Pass 2 (all other rule dirs):** Matching rules from non-native directories (`.agents/rules` on Claude; both dirs on `agy`, or on a shell read or content-mode Grep, where `nativeRuleDirs` is cleared to `[]`) are injected only if neither their body-hash key nor realpath key is already in `shown`. Mirrored or symlinked rules between `.claude/rules` and `.agents/rules` are therefore never injected twice.
+   - **Compact on partial reads:** a rule matched by a shell read or a content-mode Grep (`BriefingInput.partial`, `RuleMatchOptions.brief`) is told as `--- <path>: <title> (read this rule file before changing what it covers)`, not its body, under its own key (`rulebrief:<hash>`) and none of the full item's, so it is told compact once and a later direct read of a covered file, on a harness that does not load the rule natively, still tells the full text once. The full item marks the `rulebrief` key when it renders (item `marks`), so a later shell read adds no compact line; a compact line queued beside the full text in one output is dropped.
+   - `.agents/rules` strictly requires `trigger: glob` and parses `globs` (or `glob`, which agy accepts too) with `splitGlobs()` (brace-depth-0 comma split so `**/*.{ts,tsx}, src/**/*.js` stays intact); `always_on`, `manual`, and frontmatter-less files are ignored.
 
 ### Flow D — Search, Stemming & Marker Scanning
 
@@ -719,7 +774,7 @@ flowchart LR
     LOOP --> R["Remaining sections (Why, Consequences, etc.): buildStemSet() + matchesTerm()"]
     R -->|hit| SR["+1 score"]
 
-    SH --> RANK["Sort by score desc, then newestFirst (date desc, slug asc)"]
+    SH --> RANK["Score = sum over words of points x ln(1 + N / df); sort by score desc, then newestFirst (date desc, slug asc)"]
     SP --> RANK
     SV --> RANK
     SR --> RANK
@@ -728,6 +783,7 @@ flowchart LR
 - `wordForms(word)` produces inflected base forms (`ies → y`, `es`, `s` excluding `ss`, `ied → y`, `ed`/`ing` with `+e` and doubled-consonant stripping like `running → run`).
 - `buildStemSet(text)` tokenizes on non-alphanumerics and splits `camelCase` / `PascalCase` identifiers (`withSession` indexes `withsession`, `with`, and `session`) so whole-word matching finds code symbols without false substring hits (`log` never matches `dialog`).
 - `Vocabulary.suggest()` reuses the exact same `buildStemSet` + `matchesTerm` pipeline so `chochin tags suggest <slug>` and `chochin set --tags` agree with `chochin search`.
+- `search` multiplies each query word's field points by its rarity, `ln(1 + N / df)` (N records searched after the status/tag filter, df of them the word matches in any field or through an own tag), sums over the words, and sorts by that score, then newest first: two rare words outrank three common ones, and a word in every record weighs least, ln 2 (its matches rank by their points). The CLI prints the 10 best, then "… and N more: chochin search <text> --all"; `--all` prints every match. `SearchMatch.share` is the score over what a record with every query word in every field would score; `chochin new` names at most 5 records with a share of at least a third.
 - `Vocabulary.nonKeywords(text)` reports query terms that matched no tag and are not generic, prompting users to grow `tags.yaml` when a search term leads to a record through another path.
 
 #### Accelerated Marker Scanning (`src/scan/markers.ts` + `src/core/git.ts`)
@@ -769,29 +825,27 @@ Running `npm run build` (`tsx scripts/build.ts`):
 
 ### 1. Adding a New Harness Adapter (e.g., OpenCode)
 
-1. **Declare the harness name** in `src/hooks/briefing.ts`:
-   - Add `"<name>"` to `export type HarnessName = "claude" | "agy" | "<name>"`.
-2. **Implement the adapter** in `src/hooks/adapters/<name>.ts`:
+1. **Implement the adapter** in `src/hooks/adapters/<name>.ts`:
    - Subclass `BaseHarnessAdapter<YourHookInput>`.
-   - Provide `readonly name = "<name>" as const` and `readonly context: HarnessContext` (`delivery: "inline"` or `"deferred"`, `cliCmd`, `skillName`, `nativeRuleDirs`).
-   - Implement `handle(event, input)` translating harness payloads to `this.engine.onSessionStart / onPostRead / onPreEdit / onPreInvocation / onStop`.
+   - Provide `readonly name = "<name>" as const` and `readonly context: HarnessContext` (`delivery: "inline"` or `"deferred"`, `cliCmd`, `cliOnPath`, `skillName`, `nativeRuleDirs`, `budget` below the harness's cap on hook text).
+   - Implement `handle(event, input)` translating harness payloads to `this.engine.onSessionStart / onPostRead / onPreEdit / onPreShell / onShellCall / onPreInvocation / onStop` (with `onStop`'s `alreadyContinuing`, `handover`, `idle`, `stopTurnKey` and `runningTasks` mapped from what the harness reports), ending the `switch` with `default: return this.noop(event)` so events only other harnesses send need no case. Pass every base directory the harness gives as `cwd` (the engine never reads its own process's cwd; left out, a relative path names nothing). Translation only: the engine holds every policy.
+   - A harness-specific event (one no other harness sends) is added to `HookEvent` (`src/hooks/briefing.ts`) and `HOOK_EVENTS` (`src/hooks/adapters/index.ts`) and handled only in its own adapter; the other adapters answer it through their `default` no-op, and `chochin help` lists it from `HOOK_EVENTS`.
    - Implement `noop(event)` returning the exact harness-valid no-op stdout string (empty string or valid JSON). **Fail-open contract:** `BaseHarnessAdapter.runFromStdin()` wraps `beforeStdin()`, stdin JSON parsing, and `handle()` in `try/catch`, always exiting `0` and writing `noop(event)` on any error.
-3. **Register the adapter** in `src/hooks/adapters/index.ts`:
-   - Add `"<name>"` to `HARNESS_NAMES`, add its factory to `ADAPTER_REGISTRY`, and re-export the adapter class.
-4. **Update CLI usage & manifests**:
-   - Update `USAGE` in `src/core/usage.ts` (`--harness claude|agy|<name>`).
+2. **Register the adapter** in `src/hooks/adapters/index.ts`:
+   - Add its factory to `ADAPTER_REGISTRY` (`HarnessName` and `HARNESS_NAMES` derive from it), and re-export the adapter class.
+3. **Manifests** (no `USAGE` edit: `chochin help` renders the harness list from `HARNESS_NAMES` and the default from `DEFAULT_HARNESS`):
    - Add the harness's plugin manifest / hook wiring under `plugins/chochin/` (and add version parity check in `scripts/build.ts` if adding a manifest with `version`).
-5. **Rebuild & test**:
+4. **Rebuild & test**:
    - Add unit tests in `test/unit/hooks.test.ts` and subprocess fail-open tests in `test/functional/hooks.test.ts`.
    - Run `npm run typecheck && npm test` (which builds and commits `plugins/chochin/lib/chochin.mjs`).
 
 ### 2. Adding a New `BriefingSource`
 
-`PendingItem` (`{ sourceId, keys, data }`) is open and source-owned — no edits to `src/hooks/state.ts` or `src/hooks/briefing.ts` are required:
+`PendingItem` (`{ sourceId, keys, marks?, data }`) is open and source-owned — no edits to `src/hooks/state.ts` or `src/hooks/briefing.ts` are required:
 
 1. **Implement `BriefingSource`** in `src/hooks/sources/<name>.ts`:
-   - Export a class implementing `BriefingSource` (`id`, `appliesOn: ["read"]` or `["read", "edit"]`, `collect(input): BriefingContribution`, `render(items, ctx, opts): string | null`).
-   - Emit `PendingItem`s with `sourceId: this.id`, repo-scoped `keys` prefixed via `seen(input.root, ...)` (skipping any item whose keys appear in `input.shown`), and your source-specific `data` object.
+   - Export a class implementing `BriefingSource` (`id`, `appliesOn: ["read"]` or `["read", "edit"]`, `collect(input): BriefingContribution`, `render(items, ctx, opts): string | null`, and `compact(item)` if one item can pass the whole budget on its own).
+   - Emit `PendingItem`s with `sourceId: this.id`, repo-scoped `keys` prefixed via `seen(input.root, ...)` (skipping any item whose keys appear in `input.shown`), and your source-specific `data` object. Text to tell once per agent rather than with every item goes under a key in the item's `marks`; `render` leaves it out when `opts.shown` already holds that key.
    - `renderBriefing` automatically filters `items` to `item.sourceId === source.id` before calling `render()`, preventing collisions with other sources.
    - Keep `collect()` purely read-only and exception-safe (it runs outside the session lock).
 2. **Register in `HookEngine`** in `src/hooks/engine.ts`:
@@ -837,8 +891,8 @@ Shared helpers live in `test/fixture.ts`:
 
 | Tier | Location | Command | Execution Mode | Scope |
 |---|---|---|---|---|
-| **Unit** | `test/unit/*.test.ts` (10 suites: `cli`, `comments`, `config`, `fields`, `hooks`, `init`, `lint`, `query`, `tags`, `write`) | `npm run test:unit` | Fast in-process Vitest directly importing `src/**/*.ts` | Domain logic, YAML/frontmatter parsing, stemming/search, marker/comment scanners, `HookEngine` + adapters + locking + multi-subagent isolation, CLI handlers. |
-| **Functional** | `test/functional/*.test.ts` (2 suites: `cli`, `hooks`) | `npm run test:functional` (runs `npm run build` first) | Black-box subprocess execution against the committed `plugins/chochin/lib/chochin.mjs` bundle with `CHOCHIN_STATE_DIR` pointed at temp directories | End-to-end bundle execution, exit codes, `CLAUDE_ENV_FILE` sourcing, Claude & `agy` hook JSON I/O, malformed stdin fail-open, and session lock-timeout fail-open. |
+| **Unit** | `test/unit/*.test.ts` (one suite per area: CLI and records, vocabulary, comments, config, hooks and adapters, briefing budget and order, shell reads and writes, Grep, PowerShell, held and background shell calls, git calls, state locking) | `npm run test:unit` | Fast in-process Vitest directly importing `src/**/*.ts` | Domain logic, YAML/frontmatter parsing, stemming/search, marker/comment scanners, `HookEngine` + adapters + locking + multi-subagent isolation, CLI handlers. |
+| **Functional** | `test/functional/*.test.ts` (end to end through the bundle: CLI, hooks, briefing budget and order, shell writes) | `npm run test:functional` (runs `npm run build` first) | Black-box subprocess execution against the committed `plugins/chochin/lib/chochin.mjs` bundle with `CHOCHIN_STATE_DIR` pointed at temp directories | End-to-end bundle execution, exit codes, `CLAUDE_ENV_FILE` sourcing, Claude & `agy` hook JSON I/O, malformed stdin fail-open, and session lock-timeout fail-open. |
 
 Running `npm test` builds the bundle (`npm run build`) and runs both `test/unit/` and `test/functional/`.
 
@@ -848,6 +902,6 @@ Every push to `main` and every pull request runs three jobs:
 
 | CI Job | Node Version | Steps & Guarantees |
 |---|---|---|
-| **`test`** | Node 20 | `npm ci` → `npm run typecheck` (`tsc --noEmit`, strict TypeScript) → `npm test` (build + all unit & functional suites). |
-| **`bundle-node18`** | Node 18 | Smoke-tests the committed `plugins/chochin/lib/chochin.mjs` directly on the minimum supported runtime (`help`, `lint`, `search`, Claude `session-start`/`post-read`, `agy` `session-start`) without `npm ci`. |
-| **`bundle`** | Node 20 | `npm ci` → `npm run build` → `git diff --exit-code -- plugins/chochin/lib/chochin.mjs` (fails if source changed without rebuilding and committing the bundle) → `node plugins/chochin/lib/chochin.mjs lint` (validates Chochin's own ADRs and markers). |
+| **`test`** | Node 20 on ubuntu, macOS and Windows (matrix) | `npm ci` → `npm run typecheck` (`tsc --noEmit`, strict TypeScript) → `npm test` (build + all unit & functional suites). |
+| **`bundle-node18`** | Node 18 on ubuntu, macOS and Windows (matrix) | Smoke-tests the committed `plugins/chochin/lib/chochin.mjs` directly on the minimum supported runtime (`help`, `lint`, `search`, Claude `session-start`/`post-read`, `agy` `session-start`) without `npm ci`. |
+| **`bundle`** | Node 20 on ubuntu | `npm ci` → `npm run build` → `git diff --exit-code -- plugins/chochin/lib/chochin.mjs` (fails if source changed without rebuilding and committing the bundle) → `node plugins/chochin/lib/chochin.mjs lint` on pushes, `lint --base origin/<base branch>` on pull requests (checkout with `fetch-depth: 0`; also flags deleted or renamed slugs and changed Decisions). |

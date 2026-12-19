@@ -2,7 +2,8 @@ import { chmodSync, readFileSync } from "node:fs"
 import { build } from "esbuild"
 
 interface Manifest {
-  version: string
+  version?: string
+  plugins?: readonly { version?: string }[]
 }
 
 const readJson = (rel: string): Manifest => JSON.parse(readFileSync(new URL(rel, import.meta.url), "utf8")) as Manifest
@@ -15,10 +16,14 @@ const manifests = [
   "../plugins/chochin/.antigravity-plugin/plugin.json",
   "../plugins/chochin/.claude-plugin/plugin.json",
 ]
-for (const rel of manifests) {
-  const manifest = readJson(rel)
-  if (manifest.version !== version) {
-    throw new Error(`Version mismatch: package.json is ${version}, but ${rel} is ${manifest.version}`)
+const marketplace = "../.claude-plugin/marketplace.json"
+const versions: [string, unknown][] = [
+  ...manifests.map((rel): [string, unknown] => [rel, readJson(rel).version]),
+  [`${marketplace} plugins[0]`, readJson(marketplace).plugins?.[0]?.version],
+]
+for (const [where, found] of versions) {
+  if (found !== version) {
+    throw new Error(`Version mismatch: package.json is ${version}, but ${where} is ${String(found)}`)
   }
 }
 
