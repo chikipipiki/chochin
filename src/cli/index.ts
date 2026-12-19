@@ -1,12 +1,13 @@
 #!/usr/bin/env node
-// Usage: chochin <command> — see USAGE in ../core/usage.ts.
+// Usage: chochin <command> — see USAGE in ../core/usage.ts (rendered with the registry's events and harnesses).
 import { realpathSync, statSync } from "node:fs"
 import { resolve as resolvePath } from "node:path"
 import { fileURLToPath } from "node:url"
 import { parseArgs } from "node:util"
 import { CliError } from "../core/errors.ts"
-import { USAGE } from "../core/usage.ts"
+import { renderUsage } from "../core/usage.ts"
 import {
+  DEFAULT_HARNESS,
   HARNESS_NAMES,
   HOOK_EVENTS,
   createHarnessAdapter,
@@ -14,6 +15,8 @@ import {
   isHookEvent,
 } from "../hooks/adapters/index.ts"
 import { dispatch, isCommand, type Io } from "./commands.ts"
+
+const USAGE = renderUsage(HOOK_EVENTS, HARNESS_NAMES, DEFAULT_HARNESS)
 
 function errorMessage(err: unknown): string {
   return err instanceof Error ? err.message : String(err)
@@ -38,7 +41,7 @@ export function run(argv: readonly string[], io: Io): number {
       io.err(`-C needs an existing directory\n\n${USAGE}`)
       return 2
     }
-    return run(argv.slice(2), { ...io, cwd: dir })
+    return run(argv.slice(2), { ...io, cwd: dir, dirArgs: [...(io.dirArgs ?? []), argv[1]] })
   }
   let [command, ...rest] = argv
   if (command === "tags") {
@@ -70,16 +73,16 @@ export function run(argv: readonly string[], io: Io): number {
 
 function runHookCli(hookArgs: readonly string[]): void {
   let event = ""
-  let harness = "claude"
+  let harness: string = DEFAULT_HARNESS
   try {
     const parsed = parseArgs({
       args: [...hookArgs],
-      options: { harness: { type: "string", default: "claude" } },
+      options: { harness: { type: "string", default: DEFAULT_HARNESS } },
       allowPositionals: true,
       strict: true,
     })
     event = parsed.positionals[0] ?? ""
-    harness = typeof parsed.values.harness === "string" ? parsed.values.harness : "claude"
+    harness = typeof parsed.values.harness === "string" ? parsed.values.harness : DEFAULT_HARNESS
   } catch (err: unknown) {
     process.stderr.write(`${errorMessage(err)}\n`)
     process.exitCode = 1

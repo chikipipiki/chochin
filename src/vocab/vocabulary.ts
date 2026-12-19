@@ -1,9 +1,9 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs"
 import { dirname, join } from "node:path"
-import { isMap, isScalar, isSeq, parseDocument, type Document, type YAMLMap } from "yaml"
+import { Document, isMap, isScalar, isSeq, type YAMLMap } from "yaml"
 import { tagsFile } from "../core/config.ts"
 import { CliError } from "../core/errors.ts"
-import { YAML_STYLE } from "../core/fs.ts"
+import { YAML_STYLE, parseYaml } from "../core/fs.ts"
 import { GENERIC_WORDS, SLUG_RE, buildStemSet, matchesTerm, tokenizeQuery, wordForms } from "./stem.ts"
 
 export interface Tag {
@@ -73,7 +73,7 @@ function insertTag(doc: Document, map: YAMLMap<unknown, unknown>, name: string, 
 export class Vocabulary {
   readonly root: string
   readonly file: string
-  readonly doc: Document | null
+  private doc: Document | null
   readonly tags: Map<string, Tag>
   readonly errors: string[]
 
@@ -95,7 +95,7 @@ export class Vocabulary {
     if (!existsSync(path)) {
       return new Vocabulary(root, file, null, new Map(), [`${file} is missing`])
     }
-    const doc = parseDocument(readFileSync(path, "utf8"))
+    const { doc, data: raw } = parseYaml(readFileSync(path, "utf8"))
     if (doc.errors.length > 0) {
       return new Vocabulary(
         root,
@@ -105,7 +105,6 @@ export class Vocabulary {
         doc.errors.map((e) => `${file}: ${e.message.split("\n")[0]}`),
       )
     }
-    const raw: unknown = doc.toJS()
     const tags = new Map<string, Tag>()
     const errors: string[] = []
     if (raw === null || raw === undefined) return new Vocabulary(root, file, doc, tags, errors)
@@ -167,6 +166,9 @@ export class Vocabulary {
   }
 
   unknownTagMessage(tag: string): string {
+    if (this.tags.size === 0) {
+      return `unknown tag "${tag}"; the vocabulary has no tags yet: add one with chochin tags add <name> --covers "<text>" --keywords a,b`
+    }
     const candidates = this.tagsForWord(tag)
     const hint = candidates.length > 0 ? `; it is a keyword of: ${candidates.join(", ")}` : "; run chochin tags"
     return `unknown tag "${tag}"${hint}`
@@ -214,7 +216,9 @@ export class Vocabulary {
     ])
   }
 
+  /** The vocabulary's YAML to change: a missing file starts empty (saving creates it); one that doesn't parse errors. */
   private requireDoc(): { doc: Document; map: YAMLMap<unknown, unknown> } {
+    if (!this.doc && !existsSync(join(this.root, this.file))) this.doc = new Document({})
     if (!this.doc || this.doc.errors.length > 0) {
       throw new CliError(`${this.file} doesn't parse; fix it first`, 1)
     }

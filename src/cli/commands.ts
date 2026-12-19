@@ -24,6 +24,8 @@ import { NEXT_STEPS, init, repoList } from "./init.ts"
 
 export interface Io {
   cwd: string
+  /** The `-C <dir>` arguments as given, in order, so a printed command can repeat them. */
+  dirArgs?: readonly string[]
   out: (line: string) => void
   err: (line: string) => void
   today?: Date
@@ -167,6 +169,16 @@ const STANDALONE_COMMANDS = {
   }),
 } as const satisfies Record<string, CommandExecutor>
 
+/** How many records `search` prints without --all. */
+const SEARCH_SHOWN = 10
+
+/**
+ * The share of a slug's full score (every slug word in every field) a record needs for `new` to name it: for a
+ * two-word slug of equally rare words, one word in the title and the Decision, not one word in the title or the body
+ * alone.
+ */
+const NEW_FLOOR = 1 / 3
+
 const REPO_COMMANDS = {
   list: repoCommand(
     { tag: { type: "string", multiple: true }, status: { type: "string" } },
@@ -180,7 +192,7 @@ const REPO_COMMANDS = {
   ),
 
   search: repoCommand(
-    { tag: { type: "string", multiple: true }, status: { type: "string" } },
+    { tag: { type: "string", multiple: true }, status: { type: "string" }, all: { type: "boolean" } },
     ({ root, values, positionals, io }) => {
       if (positionals.length === 0) throw new CliError("search needs text", 2)
       const vocab = Vocabulary.load(root)
@@ -190,8 +202,17 @@ const REPO_COMMANDS = {
       const records = new RecordRepository(root).loadAll()
       const found = search(records, text, filter, vocab)
       if (found.length === 0) io.out("No records match.")
-      for (const { record, viaTags } of found) {
+      const shown = values.all ? found : found.slice(0, SEARCH_SHOWN)
+      for (const { record, viaTags } of shown) {
         io.out(formatLine(record) + (viaTags.length > 0 ? `  (via tag ${viaTags.join(", ")})` : ""))
+      }
+      if (shown.length < found.length) {
+        const dirs = (io.dirArgs ?? []).map((d) => ` -C ${d}`).join("")
+        const flags = [
+          ...(values.tag ?? []).map((t) => ` --tag ${t}`),
+          values.status !== undefined ? ` --status ${values.status}` : "",
+        ].join("")
+        io.out(`… and ${found.length - shown.length} more: chochin${dirs} search ${text}${flags} --all`)
       }
       const missed = vocab.nonKeywords(text)
       if (missed.length > 0) {
@@ -266,7 +287,9 @@ const REPO_COMMANDS = {
       }
       const repo = new RecordRepository(root)
       const words = positionals[0].split("-").filter((w) => w.length > 2 && !GENERIC_WORDS.has(w))
-      const found = search(repo.loadAll(), words.join(" "), {}, Vocabulary.load(root)).slice(0, 5)
+      const found = search(repo.loadAll(), words.join(" "), {}, Vocabulary.load(root))
+        .filter((m) => m.share >= NEW_FLOOR)
+        .slice(0, 5)
       const file = repo.create(positionals[0], {
         status: values.status,
         supersedes: values.supersedes,

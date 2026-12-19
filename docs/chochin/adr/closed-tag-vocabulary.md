@@ -35,7 +35,10 @@ Every record carries 1–3 tags from `tags.yaml` (each declaring `covers` and `k
 
 - `chochin lint` enforces closed vocabulary membership, lowercase non-generic keywords, and warns on unused tags.
 - `Vocabulary` sorts keywords one per line on save so parallel keyword additions merge cleanly in git.
+- `chochin search` scores each query word's field points (+3 slug/title, +2 `## Decision`/`## Context`/`## Reuse` or failing that an own tag's keyword, +1 elsewhere) times its rarity, `ln(1 + N / df)` over the records searched, and sums them; ties go to the newest. The tag route bridges phrasing, the rarity weight decides which matched words count: in "colour pair open close menu" a record with the two rare words (`colour`, `menu`) outranks one with three words many records say (`pair`, `open`, `close`), and a word every record says weighs least (ln 2). The `1 +` keeps that word above 0, so its points still rank the records it matches and a one-record repo's `chochin new` still names an exact duplicate.
+- `chochin search` prints the 10 best matches, then `… and N more: chochin search <text> --all`; `--all` prints every match, one word or several. A record matching only words every record says still lists, ranked by its points at the least weight. Ranking depends on the records searched: the same record can move as records are added or a `--status`/`--tag` filter changes N and df.
+- `chochin new` names at most 5 records scoring at least a third of what a record with every slug word in every field would; a slug whose words all appear in every record is judged by its points alone, so a one-record repo names its record when the slug repeats it.
 
 ## Reuse
 
-Use `wordForms`, `tokenizeQuery`, `buildStemSet`, and `matchesTerm` from `src/vocab/stem.ts`, `Vocabulary` (`Vocabulary.load`, `suggest`) from `src/vocab/vocabulary.ts`, and `search` from `src/records/search.ts`.
+Use `wordForms`, `tokenizeQuery`, `buildStemSet`, and `matchesTerm` from `src/vocab/stem.ts`, `Vocabulary` (`Vocabulary.load`, `suggest`) from `src/vocab/vocabulary.ts`, and `search` (its `score` and `share`) from `src/records/search.ts`.

@@ -61,7 +61,7 @@ describe("cli hook command", () => {
     const res = runHookCli(["nope"])
     expect(res.status).toBe(1)
     expect(res.stderr).toContain(
-      'Unknown hook "nope"; expected one of: session-start, pre-edit, post-read, pre-invocation, stop',
+      'Unknown hook "nope"; expected one of: session-start, subagent-start, pre-edit, pre-shell, post-read, post-failure, pre-invocation, stop',
     )
   })
 

@@ -60,6 +60,17 @@ describe("records", () => {
     expect(messages(r).errors).toContainEqual(expect.stringMatching(pattern))
   })
 
+  it("reports an unquoted frontmatter value that starts with * (a YAML alias) instead of crashing, and set refuses it", () => {
+    const r = repo().write("docs/chochin/adr/bad.md", record().replace('scope: ["src/**"]', "scope: [**/a.ts]"))
+    expect(messages(r).errors).toEqual([
+      'frontmatter: Unresolved alias (the anchor must be set before the alias): */a.ts; a value that starts with * must be quoted, as in "**/a.ts"',
+    ])
+    expect(r.cli("set", "bad", "--scope", "**/a.ts")).toMatchObject({
+      code: 1,
+      err: "fix the frontmatter of docs/chochin/adr/bad.md first",
+    })
+  })
+
   it("reports a malformed slug", () => {
     const r = repo().write("docs/chochin/adr/Bad_Slug.md", record())
     expect(messages(r).errors).toContainEqual(expect.stringMatching(/not a valid slug/))

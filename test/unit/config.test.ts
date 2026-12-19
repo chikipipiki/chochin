@@ -23,6 +23,12 @@ const stop = (input: ClaudeHookInput, opts?: { stateDir?: string }): StopDecisio
   return { block: parsed.decision === "block", reason: parsed.reason ?? "" }
 }
 
+/** Stop after the session wrote src/a.ts (H2: the comment check looks only at the session's own files). */
+const stopAfterWriting = (r: RepoFixture, stateDir: string): StopDecision => {
+  preEdit({ session_id: "s", cwd: r.root, tool_input: { file_path: join(r.root, "src/a.ts") } }, { stateDir })
+  return stop({ session_id: "s", cwd: r.root }, { stateDir })
+}
+
 const cleanups: Array<() => void> = []
 afterEach(() => cleanups.splice(0).forEach((c) => c()))
 
@@ -154,7 +160,7 @@ describe(".chochin.yaml", () => {
       ".chochin.yaml: records must be a path inside the repo",
       ".chochin.yaml: comments.rule missing.md doesn't exist",
       ".chochin.yaml: skip must be a list of paths inside the repo",
-      ".chochin.yaml: unknown setting colour; expected one of: records, tags, marker, comments, skip",
+      ".chochin.yaml: unknown setting colour; expected one of: records, tags, marker, comments, skip, briefing",
     ])
   })
 
@@ -172,6 +178,35 @@ describe(".chochin.yaml", () => {
     expect(lintErrors(r)).toEqual(["generated/b.ts:1: marker names no record: ghost"])
     expect(r.cli("comments").out).not.toContain("gen/a.ts")
   })
+
+  it.each(["[\"**/test/fixtures/**\"]", "[\"packages/*/test/fixtures/\"]", "[\"packages/*/test/fixtures/*.ts\"]"])(
+    "`skip` takes globs as `scope` does: %s",
+    (skip) => {
+      const r = repo()
+        .write(".chochin.yaml", `comments:\nskip: ${skip}\n`)
+        .write("packages/a/test/fixtures/x.ts", `// ADR ghost: why\n${LONG}`)
+        .write("packages/b/test/fixtures/y.ts", "// ADR ghost: why\n")
+        .write("packages/b/test/real.ts", "// ADR ghost: why\n")
+      expect(lintErrors(r)).toEqual(["packages/b/test/real.ts:1: marker names no record: ghost"])
+      expect(r.cli("comments").out).not.toContain("fixtures")
+    },
+  )
+
+  it.each(["skip: [**/fixtures/**]\n", "skip:\n  - **/fixtures/**\n"])(
+    "an unquoted value that starts with * (a YAML alias) is a config error that names the file and says to quote it: %j",
+    (skip) => {
+      const message =
+        '.chochin.yaml: Unresolved alias (the anchor must be set before the alias): */fixtures/**; a value that starts with * must be quoted, as in "**/fixtures/**"'
+      const r = repo().write(".chochin.yaml", `comments:\n${skip}`).commit()
+      r.write("src/a.ts", "x()\n")
+      expect(lintErrors(r)).toEqual([message])
+      expect(r.cli("list")).toMatchObject({ code: 1, err: message })
+      expect(stopAfterWriting(r, tempDir())).toEqual({
+        block: true,
+        reason: expect.stringContaining(`\n  ${message}`),
+      })
+    },
+  )
 
   it("chochin's own files (.chochin.yaml and sibling tags.yaml) are skipped by marker and comment scanning", () => {
     const r = repo()
@@ -199,7 +234,7 @@ describe(".chochin.yaml", () => {
   it("long comments are flagged only when it has a comments block", () => {
     const r = repo().write(".chochin.yaml", "").commit()
     r.write("src/a.ts", LONG)
-    expect(stop({ session_id: "s", cwd: r.root }, { stateDir: tempDir() }).block).toBe(false)
+    expect(stopAfterWriting(r, tempDir()).block).toBe(false)
   })
 })
 
@@ -207,7 +242,7 @@ describe("comments:", () => {
   const flagged = (settings: string, content: string): string => {
     const r = repo().write(".chochin.yaml", settings).write("src/a.ts", "x()\n").commit()
     r.write("src/a.ts", content)
-    return stop({ session_id: "s", cwd: r.root }, { stateDir: tempDir() }).reason
+    return stopAfterWriting(r, tempDir()).reason
   }
   const FOUR = "// one\n// two\n// three\n// four\n"
 
@@ -221,7 +256,7 @@ describe("comments:", () => {
       const r = repo().write(".chochin.yaml", `comments:\n  near: ${near}\n`)
       r.write("src/a.ts", "// one\n// two\n// three\nx()\ny()\nz()\n").commit()
       r.write("src/a.ts", "// one\n// two\n// three\nx()\ny()\nchanged()\n")
-      return stop({ session_id: "s", cwd: r.root }, { stateDir: tempDir() }).block
+      return stopAfterWriting(r, tempDir()).block
     }
     expect(blocks(2)).toBe(false)
     expect(blocks(3)).toBe(true)
@@ -231,7 +266,7 @@ describe("comments:", () => {
     const near = (settings: string): boolean => {
       const r = repo().write(".chochin.yaml", settings).write("src/a.ts", "// KEEP: one\n// two\n// three\nx()\n").commit()
       r.write("src/a.ts", "// KEEP: one\n// two\n// three\ny()\n")
-      return stop({ session_id: "s", cwd: r.root }, { stateDir: tempDir() }).block
+      return stopAfterWriting(r, tempDir()).block
     }
     expect(near("comments:\n")).toBe(true)
     expect(near("comments:\n  why-tag: 'KEEP:'\n")).toBe(false)

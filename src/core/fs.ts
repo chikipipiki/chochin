@@ -1,5 +1,5 @@
 import { closeSync, fstatSync, openSync, readFileSync, readSync } from "node:fs"
-import { parseDocument, type Document } from "yaml"
+import { parseDocument, YAMLParseError, type Document } from "yaml"
 
 /** YAML formatting style: compact flow collections without line wrapping. */
 export const YAML_STYLE = { flowCollectionPadding: false, lineWidth: 0 } as const
@@ -48,6 +48,25 @@ export function readTextFile(absPath: string): string | null {
 }
 
 /**
+ * Parses YAML into a document and its plain value (`null` when `doc.errors` is non-empty).
+ * `yaml` reports an unresolved alias only when converting: an unquoted value that starts with `*` (a `**` glob) is
+ * read as an alias, and `toJS()` throws. That error joins `doc.errors`, with the hint to quote the value.
+ */
+export function parseYaml(text: string): { doc: Document; data: unknown } {
+  const doc = parseDocument(text)
+  if (doc.errors.length > 0) return { doc, data: null }
+  try {
+    return { doc, data: doc.toJS() }
+  } catch (err) {
+    const message = (err instanceof Error ? err.message : String(err)).split("\n")[0]
+    const alias = /^Unresolved alias[^:]*: (.+)$/.exec(message)?.[1]
+    const hint = alias === undefined ? "" : `; a value that starts with * must be quoted, as in "*${alias}"`
+    doc.errors.push(new YAMLParseError([0, 0], "BAD_ALIAS", `${message}${hint}`))
+    return { doc, data: null }
+  }
+}
+
+/**
  * Splits optional YAML frontmatter (`--- ... ---`) from a Markdown string and parses it with `yaml`.
  */
 export function parseFrontmatter(text: string): FrontmatterResult {
@@ -55,8 +74,7 @@ export function parseFrontmatter(text: string): FrontmatterResult {
   const match = /^---\n([\s\S]*?\n)?---[ \t]*(?:\n|$)/.exec(normalized)
   const frontmatterRaw = match ? (match[1] ?? "") : null
   const body = match ? normalized.slice(match[0].length) : normalized
-  const doc = frontmatterRaw === null ? null : parseDocument(frontmatterRaw)
-  const parsed: unknown = doc && doc.errors.length === 0 ? doc.toJS() : null
+  const { doc, data: parsed } = frontmatterRaw === null ? { doc: null, data: null } : parseYaml(frontmatterRaw)
   const data =
     parsed !== null && typeof parsed === "object" && !Array.isArray(parsed)
       ? (parsed as Record<string, unknown>)

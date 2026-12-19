@@ -10,6 +10,12 @@
         "hooks": [
           { "type": "command", "command": "node ./lib/chochin.mjs hook pre-edit --harness agy", "timeout": 10 }
         ]
+      },
+      {
+        "matcher": "run_command",
+        "hooks": [
+          { "type": "command", "command": "node ./lib/chochin.mjs hook pre-shell --harness agy", "timeout": 10 }
+        ]
       }
     ],
     "PostToolUse": [

@@ -1,5 +1,5 @@
 import { existsSync, realpathSync } from "node:fs"
-import { dirname, isAbsolute, join, relative } from "node:path"
+import { dirname, isAbsolute, join, relative, resolve } from "node:path"
 
 /** Normalizes platform separators to POSIX `/`. */
 export function toPosix(value: string): string {
@@ -20,6 +20,15 @@ export function normalizeRepoPath(value: string): string {
  */
 export function isWithinRoot(rel: string): boolean {
   return rel !== ".." && !rel.startsWith("../") && !rel.startsWith("..\\") && !isAbsolute(rel)
+}
+
+/**
+ * `path` made absolute against `base`; with no base directory a relative path names nothing (null). An absolute path
+ * needs no base.
+ */
+export function resolveFrom(base: string | null | undefined, path: string): string | null {
+  if (isAbsolute(path)) return resolve(path)
+  return base ? resolve(base, path) : null
 }
 
 /**

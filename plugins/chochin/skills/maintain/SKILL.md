@@ -7,7 +7,8 @@ description: Maintain Architecture Decision Records (ADRs) with the chochin CLI 
 
 Each `<slug>.md` in the records folder (`records:` in `.chochin.yaml`, `docs/chochin/adr` by default; tag vocabulary in `tags:`, `docs/chochin/tags.yaml` by default) records a
 settled decision or an open question, and `chochin` does every piece of bookkeeping (throughout this skill,
-`chochin` refers to the `<chochin>` CLI command provided at session start, or `chochin` on `PATH`). **You
+`chochin` refers to the `<chochin>` CLI command provided at session start, or `chochin` on `PATH`; with neither,
+`node "<this skill's folder>/../../lib/chochin.mjs"`). **You
 write prose; the tool writes everything else.** Statuses, rules and format are in [reference.md](reference.md);
 the flags are in `chochin help`. Don't read the tool's source to learn it: this skill, its reference and the
 help are the reference.
@@ -63,7 +64,7 @@ choice is a decision, the rest is a convention.
    - If no tag covers it, propose a new tag (name, covers, keywords) and ask before
      `chochin tags add`. While it waits, leave the record untagged: the Stop hook reports the lint
      error once; answer it by saying the record waits on the user, not by setting a tag.
-5. `chochin set <slug> --scope <glob>… --exemplar <path>#<symbol>…`.
+5. `chochin set <slug> --scope <glob> [--scope <glob>]… --exemplar <path>#<symbol> [--exemplar …]…`.
 6. `chochin lint`.
 
 **2 Supersede.** Stop and ask first: name the record, quote its Decision, say what the change breaks, and
@@ -82,7 +83,7 @@ takes, and either migrate them in this change or report them as debt in your han
 **4 Deprecate.** `chochin deprecate <slug> --reason "<why it no longer applies>"`, then `chochin refs <slug>`
 and remove its markers.
 
-**5 Repair pointers.** `chochin set <slug> --scope <new glob>… --exemplar <new path>#<symbol>`, then `lint`.
+**5 Repair pointers.** `chochin set <slug> --scope <glob> [--scope <glob>]… --exemplar <path>#<symbol> [--exemplar …]…`, then `lint`.
 Each flag replaces that whole list, so pass every entry, not only the changed one. If nothing the record
 governs exists any more, it's flow 4.
 
@@ -152,7 +153,12 @@ skips a word that already finds the tag.
 ## Briefings from the hooks
 
 Hooks show the records that apply to files you read, and pause your first write under a record you haven't
-seen. An accepted record is a constraint: follow it, or stop and ask (flow 2). Lint errors at the end of your
+seen. A file changed while your shell command ran gets the same check after the command runs ("… changed while your
+shell command ran"): check the change against those records, and fix it if it contradicts one. If your command did
+not change a file (another session or tool in this worktree did), say so in one line and carry on. An accepted record is a
+constraint: follow it, or stop and ask (flow 2). The hooks say so once; after that, each record's line names its
+status (`[accepted]`, `[undecided]`), and this section is what it means. A scoped rule found by a shell read or a
+Grep is named by its path and title: read that file before changing what it covers. Lint errors at the end of your
 turn mean flow 5, or a section left empty.
 
 An undecided record is an open question. A change that builds one of its options settles it, even when the

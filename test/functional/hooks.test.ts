@@ -120,6 +120,40 @@ describe("claude hooks (subprocess)", () => {
   })
 })
 
+describe("claude reads by Grep and PowerShell (subprocess)", () => {
+  const claudeHook = (name: string, payload: unknown): string =>
+    runHook(name, JSON.stringify(payload), ["--harness", "claude"])
+
+  it("a content-mode Grep briefs the files in its output lines", () => {
+    const r = repo().write("docs/chochin/adr/a.md", record({ title: "Decision A" })).commit()
+    const call = {
+      session_id: `t-${Date.now()}`,
+      cwd: r.root,
+      tool_name: "Grep",
+      tool_use_id: "g1",
+      tool_input: { pattern: "Delete", output_mode: "content", "-n": true },
+      tool_response: { mode: "content", numFiles: 0, filenames: [], content: "src/service.cs:2:  void DeleteAsync() {}" },
+    }
+    const out = JSON.parse(claudeHook("post-read", call)) as ClaudeHookOutput
+    expect(out.hookSpecificOutput?.additionalContext).toContain("a  [accepted]  Decision A")
+  })
+
+  it("a PowerShell Get-Content briefs, and a malformed Grep response fails open", () => {
+    const r = repo().write("docs/chochin/adr/a.md", record({ title: "Decision A" })).commit()
+    const ps = {
+      session_id: `t-${Date.now()}`,
+      cwd: r.root,
+      tool_name: "PowerShell",
+      tool_use_id: "p1",
+      tool_input: { command: "Get-Content src/service.cs" },
+    }
+    const out = JSON.parse(claudeHook("post-read", ps)) as ClaudeHookOutput
+    expect(out.hookSpecificOutput?.additionalContext).toContain("Decision A")
+    const bad = { ...ps, tool_name: "Grep", tool_input: { output_mode: "content" }, tool_response: { content: 42 } }
+    expect(claudeHook("post-read", bad)).toBe("")
+  })
+})
+
 describe("agy hooks fail-open (subprocess)", () => {
   it.each<[string, string]>([
     ["pre-edit", '{"decision":"allow"}'],

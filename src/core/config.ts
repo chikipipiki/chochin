@@ -1,9 +1,10 @@
 import { existsSync, readFileSync, realpathSync, statSync } from "node:fs"
-import { isAbsolute, join, relative, resolve } from "node:path"
-import { parseDocument } from "yaml"
+import { isAbsolute, join, relative } from "node:path"
+import picomatch from "picomatch"
 import { CliError } from "./errors.ts"
+import { parseYaml } from "./fs.ts"
 import { repoRoot } from "./git.ts"
-import { existingDir, isWithinRoot, normalizeRepoPath, resolveRealPath, toPosix } from "./paths.ts"
+import { existingDir, isWithinRoot, normalizeRepoPath, resolveFrom, resolveRealPath, toPosix } from "./paths.ts"
 
 export const CONFIG_FILE = ".chochin.yaml"
 export const DEFAULT_RECORDS = "docs/chochin/adr"
@@ -17,12 +18,17 @@ export interface CommentsConfig {
   exempt: string[]
 }
 
+export interface BriefingConfig {
+  broadFiles: number
+}
+
 export interface ChochinConfig {
   records: string
   tags: string
   marker: string
   comments: CommentsConfig | null
   skip: string[]
+  briefing: BriefingConfig
 }
 
 export interface ConfigResult {
@@ -44,12 +50,18 @@ export const COMMENT_DEFAULTS: CommentsConfig = {
   exempt: [],
 }
 
+/** Default briefing settings; a repo's `briefing:` block overrides each field. */
+export const BRIEFING_DEFAULTS: BriefingConfig = {
+  broadFiles: 150,
+}
+
 const DEFAULTS: ChochinConfig = {
   records: DEFAULT_RECORDS,
   tags: DEFAULT_TAGS,
   marker: "ADR",
   comments: null,
   skip: [],
+  briefing: BRIEFING_DEFAULTS,
 }
 
 interface CacheEntry {
@@ -76,8 +88,9 @@ export function findRoot(dir: string): string | null {
 /**
  * The opted-in repo a path belongs to and its normalized repo-relative path (`""` for the root itself), or null.
  */
-export function locate(cwd: string, path: string): LocatedPath | null {
-  const abs = resolve(cwd, path)
+export function locate(cwd: string | null | undefined, path: string): LocatedPath | null {
+  const abs = resolveFrom(cwd, path)
+  if (!abs) return null
   const real = resolveRealPath(abs)
   if (!real) return null
   let dir: string | null = null
@@ -150,6 +163,27 @@ function readComments(value: unknown, errors: string[]): { comments: CommentsCon
   return { comments, ruleErrorIndex }
 }
 
+const BRIEFING_KEYS = ["broad-files"] as const
+
+/** Parses the `briefing:` block with defaults filled in. */
+function readBriefing(value: unknown, errors: string[]): BriefingConfig {
+  const briefing: BriefingConfig = { ...BRIEFING_DEFAULTS }
+  if (value === null) return briefing
+  if (typeof value !== "object" || Array.isArray(value)) {
+    errors.push("briefing must be a map of settings")
+    return briefing
+  }
+  for (const [key, v] of Object.entries(value as Record<string, unknown>)) {
+    if (key === "broad-files") {
+      if (isInt(v, 0)) briefing.broadFiles = v
+      else errors.push(`briefing.${key} must be a whole number of at least 0`)
+    } else {
+      errors.push(`unknown setting briefing.${key}; expected one of: ${BRIEFING_KEYS.join(", ")}`)
+    }
+  }
+  return briefing
+}
+
 /**
  * Reads `.chochin.yaml` with defaults filled in and any schema errors collected.
  * YAML parsing is cached by canonical root and invalidated when the file's mtime or size changes;
@@ -167,13 +201,12 @@ export function readConfig(root: string): ConfigResult {
   let entry = cache.get(key)
   if (!entry || entry.mtimeMs !== st.mtimeMs || entry.size !== st.size) {
     const errors: string[] = []
-    const cfg: ChochinConfig = { ...DEFAULTS, skip: [] }
+    const cfg: ChochinConfig = { ...DEFAULTS, skip: [], briefing: { ...BRIEFING_DEFAULTS } }
     let recordsOverridden = false
     let tagsOverridden = false
     let ruleErrorIndex: number | null = null
 
-    const doc = parseDocument(readFileSync(cfgPath, "utf8"))
-    const raw: unknown = doc.errors.length > 0 ? null : doc.toJS()
+    const { doc, data: raw } = parseYaml(readFileSync(cfgPath, "utf8"))
     if (doc.errors.length > 0) errors.push(doc.errors[0].message.split("\n")[0])
     else if (raw !== null && (typeof raw !== "object" || Array.isArray(raw))) errors.push("must be a map of settings")
     else {
@@ -197,6 +230,8 @@ export function readConfig(root: string): ConfigResult {
           const parsed = readComments(value, errors)
           cfg.comments = parsed.comments
           ruleErrorIndex = parsed.ruleErrorIndex
+        } else if (setting === "briefing") {
+          cfg.briefing = readBriefing(value, errors)
         } else if (setting === "skip") {
           if (Array.isArray(value) && value.every(isRepoPath)) {
             cfg.skip = value.map((p) => normalizeRepoPath(p))
@@ -258,14 +293,35 @@ export function commentSettings(root: string): CommentsConfig {
   return config(root).comments ?? COMMENT_DEFAULTS
 }
 
+const GLOB_CHARS = /[*?[\]{}]/
+const skipMatchers = new Map<string, (path: string) => boolean>()
+
+/** A glob `skip` entry's matcher (as `scope` matches), compiled once per entry. */
+function skipMatcher(glob: string): (path: string) => boolean {
+  let isMatch = skipMatchers.get(glob)
+  if (!isMatch) {
+    isMatch = picomatch(glob, { dot: true })
+    skipMatchers.set(glob, isMatch)
+  }
+  return isMatch
+}
+
 /**
- * Whether chochin skips a repo-relative file given an already-loaded `skip` list.
+ * Whether chochin skips a repo-relative file given an already-loaded `skip` list. A plain entry skips that file or
+ * everything under that folder; an entry with glob characters skips a file it matches, or one under a folder it
+ * matches (`packages/*\/fixtures/`).
  */
 export function isSkippedPath(skip: readonly string[], file: string): boolean {
   const rel = normalizeRepoPath(file)
   if (rel === CONFIG_FILE) return true
   return skip.some((entry) => {
     const clean = entry.replace(/\/+$/, "")
-    return rel === clean || rel.startsWith(`${clean}/`)
+    if (!GLOB_CHARS.test(clean)) return rel === clean || rel.startsWith(`${clean}/`)
+    const isMatch = skipMatcher(clean)
+    if (isMatch(rel)) return true
+    for (let at = rel.lastIndexOf("/"); at > 0; at = rel.lastIndexOf("/", at - 1)) {
+      if (isMatch(rel.slice(0, at))) return true
+    }
+    return false
   })
 }

@@ -1,5 +1,5 @@
 ---
-status: accepted
+status: superseded
 date: 2026-11-29
 tags: [quality, hooks]
 scope:
@@ -13,7 +13,7 @@ exemplars:
   - {path: src/scan/comments.ts, symbol: changedComments}
   - {path: src/hooks/engine.ts, symbol: onStop}
 supersedes: []
-superseded-by: null
+superseded-by: checked-at-handover-comments-in-own-files
 ---
 
 # Validation and near-change comment checks run at agent handover and CI, accelerated with git grep

@@ -1,12 +1,12 @@
 import { existsSync, mkdirSync, writeFileSync } from "node:fs"
 import { dirname, join, relative } from "node:path"
-import { CONFIG_FILE, DEFAULT_RECORDS, DEFAULT_TAGS, config, tagsFile } from "../core/config.ts"
+import { BRIEFING_DEFAULTS, CONFIG_FILE, DEFAULT_RECORDS, DEFAULT_TAGS, config, tagsFile } from "../core/config.ts"
 import { repoRoot, reposUnder } from "../core/git.ts"
 import { toPosix } from "../core/paths.ts"
 import { lint, type Finding } from "../records/lint.ts"
 
 const MARKETPLACE = { name: "chochin", repo: "chikipipiki/chochin" } as const
-const INSTALL_HELP = "Install guide: https://github.com/chikipipiki/chochin/blob/main/docs/configuration.md#getting-started"
+const INSTALL_HELP = "Install guide: https://github.com/chikipipiki/chochin#installation"
 
 export const CONFIG_TEMPLATE = `# chochin: architecture decision records kept in this repo.
 # Every setting is optional. Each is commented out, showing its default, or an example where it has none.
@@ -18,8 +18,8 @@ export const CONFIG_TEMPLATE = `# chochin: architecture decision records kept in
 # The word in the pointers code leaves to a record: \`// ADR <slug>: why\`.
 # marker: ADR
 
-# Folders or files whose markers and comments chochin ignores, such as generated code.
-# skip: [test/, generated/]
+# Folders, files or globs whose markers and comments chochin ignores, such as generated code.
+# skip: [test/, generated/, "packages/*/fixtures/"]
 
 # The long-comment check at the end of an agent's turn; the block being present turns it on.
 # comments:
@@ -28,6 +28,11 @@ export const CONFIG_TEMPLATE = `# chochin: architecture decision records kept in
 #   near: 13                     # also flag blocks within this many lines of a change
 #   why-tag: "WHY:"              # a block starting with it is a kept local why
 #   exempt: [TODO]               # comment starts that never count (API docs, shebangs and tool directives never do)
+
+# How hooks brief agents on the records for what they read and edit.
+# briefing:
+#   broad-files: ${BRIEFING_DEFAULTS.broadFiles}             # a record whose scope matches more tracked files is told after a read
+#                                # only when the file mentions one of its tags' keywords
 `
 
 const TAGS_TEMPLATE = `# The tag vocabulary. Each tag says what it covers and the words that find it; chochin search
@@ -60,8 +65,8 @@ export function init(root: string): string[] {
 export const NEXT_STEPS: readonly string[] = [
   "Next:",
   `  Claude Code: claude plugin marketplace add ${MARKETPLACE.repo} && claude plugin install chochin@${MARKETPLACE.name}`,
-  `  Antigravity (agy): register plugins/chochin via .agents/plugins.json (${INSTALL_HELP})`,
-  "  CI: run `npx chochin lint` on every pull request.",
+  `  Antigravity (agy): agy plugin install https://github.com/${MARKETPLACE.repo}/tree/main/plugins/chochin (${INSTALL_HELP})`,
+  "  CI: run `npx chochin lint --base origin/<base branch>` on every pull request (GitHub Actions: `--base origin/${{ github.base_ref || github.event.repository.default_branch }}`, checkout with fetch-depth: 0).",
 ]
 
 /**

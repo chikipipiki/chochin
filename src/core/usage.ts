@@ -1,3 +1,9 @@
+/**
+ * Stands in `USAGE` for the hook events and harnesses, which the adapter registry owns: `core/` names neither, and
+ * the CLI fills them in with `renderUsage` where it prints the help.
+ */
+const HOOK_DETAILS = "<hook details>"
+
 /** The `chochin help` text, also quoted by the session-start hook so each command is described once. */
 export const USAGE = `Usage: chochin [-C <dir>] <command>
 
@@ -7,8 +13,10 @@ export const USAGE = `Usage: chochin [-C <dir>] <command>
                                         .chochin.yaml and docs/chochin/tags.yaml; never overwrites a file
 
   list [--tag t]... [--status s]        records, newest first (default status: accepted,undecided)
-  search <text> [--tag t]... [--status s]
-                                        records ranked by title, Decision/Context/Reuse or tag keyword, then body hits
+  search <text> [--tag t]... [--status s] [--all]
+                                        the 10 best records (--all: every match): each word scores a
+                                        title hit 3, Decision/Context/Reuse or tag keyword 2, other
+                                        sections 1, times its rarity (a word in every record counts least)
   for <path>...                         records that apply to these files (scope or marker)
   for --diff <ref>                      records that apply to the changes since the merge base with <ref>
   for --diff <ref> --markdown [--link-base <url>]
@@ -18,7 +26,8 @@ export const USAGE = `Usage: chochin [-C <dir>] <command>
   refs <slug>                           every in-code marker for a record
   new <slug> [--status undecided] [--supersedes <old>]
                                         write an untagged record template to docs/chochin/adr/<slug>.md, and
-                                        name the records its slug's words already find
+                                        name up to 5 records that score at least a third of what one with
+                                        every slug word in every field would
   supersede <old> <new>                 mark <old> superseded by <new>, linking both sides
   set <slug> [--tags a,b] [--scope <glob>]... [--exemplar <path>[#symbol]]... [--no-exemplars]
                                         replace a record's tags, scope or exemplars, validated first;
@@ -38,14 +47,40 @@ export const USAGE = `Usage: chochin [-C <dir>] <command>
   tags merge <from> <into>              retag records from <from> to <into>; renames if <into> is new
   tags remove <name>                    delete a tag no record uses
 
-  hook <event> [--harness claude|agy]   run an agent lifecycle hook on the JSON input from stdin:
-                                        session-start, pre-edit, post-read, pre-invocation or stop
-                                        (default harness: claude)
+  hook <event> [--harness <name>]       run an agent lifecycle hook on the JSON input from stdin:
+${HOOK_DETAILS}
 
 --status takes "all" or a comma list of accepted, undecided, superseded, deprecated.
 --tag matches records with any of the given tags. A search term that is a tag or one of its keywords
 (or a plural, -ed or -ing form of one) also finds that tag's records, counting like a Decision hit. search then names the
 terms that found no tag: add one to a tag once it led you to a record another way.`
+
+const DETAIL_INDENT = " ".repeat(40)
+const DETAIL_WIDTH = 104
+
+/** Words joined by ", " (the last by " or "), wrapped at the help's description column. */
+function wrapList(words: readonly string[]): string[] {
+  const parts = words.map((w, i) => (i === words.length - 1 ? w : i === words.length - 2 ? `${w} or` : `${w},`))
+  const lines: string[] = []
+  let line = ""
+  for (const part of parts) {
+    if (line && DETAIL_INDENT.length + line.length + 1 + part.length > DETAIL_WIDTH) {
+      lines.push(line)
+      line = part
+    } else line = line ? `${line} ${part}` : part
+  }
+  if (line) lines.push(line)
+  return lines.map((l) => DETAIL_INDENT + l)
+}
+
+/** `USAGE` with the hook events and harnesses filled in, from the adapter registry the CLI passes. */
+export function renderUsage(events: readonly string[], harnesses: readonly string[], defaultHarness: string): string {
+  const details = [
+    ...wrapList(events),
+    `${DETAIL_INDENT}(harnesses: ${harnesses.join(", ")}; default harness: ${defaultHarness})`,
+  ]
+  return USAGE.replace(HOOK_DETAILS, details.join("\n"))
+}
 
 const READ_COMMANDS: readonly string[] = ["search", "for", "show", "refs"]
 

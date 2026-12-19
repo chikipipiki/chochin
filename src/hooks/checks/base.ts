@@ -4,6 +4,8 @@ export interface StopCheckInput {
   readonly root: string
   readonly where: string
   readonly flagged: ReadonlySet<string>
+  /** Repo-relative files this session wrote in `root` (edit tools and shell changes). */
+  readonly files: readonly string[]
   readonly ctx: HarnessContext
 }
 

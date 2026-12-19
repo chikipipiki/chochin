@@ -1,5 +1,5 @@
 ---
-status: accepted
+status: superseded
 date: 2026-11-29
 tags: [hooks]
 scope:
@@ -9,7 +9,7 @@ exemplars:
   - {path: src/hooks/state.ts, symbol: FileSessionStore}
   - {path: src/hooks/rules.ts, symbol: matchScopedRules}
 supersedes: []
-superseded-by: null
+superseded-by: briefed-just-in-time-within-a-budget
 ---
 
 # One compute-enqueue-flush hook core briefs agents just in time across inline and deferred harnesses

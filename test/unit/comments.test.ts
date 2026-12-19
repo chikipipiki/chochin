@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from "vitest"
-import { scanComments, syntaxOf, type CommentSyntax } from "../../src/scan/comments.ts"
+import { changedComments, scanComments, syntaxOf, type CommentSyntax } from "../../src/scan/comments.ts"
 import { makeRepo, type RepoFixture } from "../fixture.ts"
 
 const repos: RepoFixture[] = []
@@ -67,6 +67,19 @@ describe("syntaxOf", () => {
     ["cmd/main.go", "slash"],
     ["src/lib.rs", "slash"],
     ["src/App.java", "slash"],
+    ["src/Button.jsx", "slash"],
+    ["web/index.php", "slash"],
+    ["src/Main.scala", "slash"],
+    ["lib/app.dart", "slash"],
+    ["build.gradle.kts", "slash"],
+    ["ci/Jenkinsfile.groovy", "slash"],
+    ["ios/View.m", "slash"],
+    ["ios/View.mm", "slash"],
+    ["scripts/build.ps1", "hash"],
+    ["scripts/Tools.psm1", "hash"],
+    ["infra/main.tf", "hash"],
+    ["analysis/model.R", "hash"],
+    ["tools/report.pl", "hash"],
     ["README.md", null],
     ["pkg/node_modules/x/index.js", null],
   ])("%s → %s", (file, syntax) => {
@@ -106,6 +119,16 @@ describe("comments command", () => {
     const r = repo().write("src/a.ts", `${LONG}x()\n`).commit()
     r.git("mv", "src/a.ts", "src/b.ts")
     expect(r.cli("comments", "--diff", "HEAD").out).toBe("")
+  })
+
+  it("with --diff, flags a changed file whose name holds a space (git ends its +++ line with a TAB)", () => {
+    const r = repo().write("src/foo bar.ts", "x()\n").write("src/plain.ts", "x()\n").commit()
+    r.write("src/foo bar.ts", `${LONG}x()\n`).write("src/plain.ts", `${LONG}x()\n`)
+    expect(r.cli("comments", "--diff", "HEAD").out.split("\n")).toEqual([
+      "src/foo bar.ts:1  // one",
+      "src/plain.ts:1  // one",
+    ])
+    expect(changedComments(r.root, "HEAD", 0, ["src/foo bar.ts"]).map((b) => b.file)).toEqual(["src/foo bar.ts"])
   })
 
   it("with --diff, ignores added lines starting with '++ ' so diff header parsing keeps tracking the real file", () => {

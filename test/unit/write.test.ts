@@ -55,6 +55,33 @@ describe("new", () => {
     ])
   })
 
+  it("names only records carrying a third of the slug's weighted words", () => {
+    const r = repo()
+      .write("docs/chochin/adr/cache-rule.md", record({ title: "Query responses are cached" }))
+      .write("docs/chochin/adr/query-only.md", record({ title: "Query builders" }))
+      .write("docs/chochin/adr/other.md", record({ title: "Something else" }))
+    // "queries" is in two of three records, "response" and "caching" in one: query-only carries 3·ln 2.5 of a
+    // full 6·(ln 4 + ln 4 + ln 2.5), short of a third; cache-rule carries 3 of each.
+    const { out } = r.cli("new", "response-caching-of-queries")
+    expect(out).toContain("cache-rule")
+    expect(out).not.toContain("query-only")
+    const one = r.cli("new", "queries").out
+    expect(one).toContain("query-only")
+    expect(one).toContain("cache-rule")
+  })
+
+  it("judges a slug whose words are in every record by its points: a one-record repo names an exact duplicate", () => {
+    const r = repo().write("docs/chochin/adr/builders-for-queries.md", record({ title: "Query builders" }))
+    expect(r.cli("new", "query-builders").out).toContain("builders-for-queries  [accepted]  Query builders")
+    r.write("docs/chochin/adr/query-plans.md", record({ title: "Query plans" }))
+    const both = r.cli("new", "queries").out
+    expect(both).toContain("builders-for-queries")
+    expect(both).toContain("query-plans  [accepted]")
+    // A word in every record but only in a lesser section carries a sixth of the full score: not named.
+    const mention = repo().write("docs/chochin/adr/plans.md", record({ title: "Plans" }).replace("Because.", "Query plans."))
+    expect(mention.cli("new", "queries").out).toBe("docs/chochin/adr/queries.md")
+  })
+
   it("--supersedes links the new record to the old one", () => {
     const r = repo().write("docs/chochin/adr/old.md", record())
     expect(r.cli("new", "fresh", "--supersedes", "old").code).toBe(0)

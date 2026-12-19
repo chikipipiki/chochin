@@ -1,4 +1,6 @@
 import { afterEach, describe, expect, it } from "vitest"
+import { renderUsage } from "../../src/core/usage.ts"
+import { DEFAULT_HARNESS, HARNESS_NAMES, HOOK_EVENTS } from "../../src/hooks/adapters/index.ts"
 import { makeRepo, record, type RepoFixture } from "../fixture.ts"
 
 const repos: RepoFixture[] = []
@@ -22,6 +24,20 @@ describe("cli", () => {
 
   it("prints usage on help", () => {
     expect(repo().cli("help")).toMatchObject({ code: 0, out: expect.stringContaining("Usage:") })
+  })
+
+  it("help names every hook event", () => {
+    const out = repo().cli("help").out.replace(/\s+/g, " ")
+    for (const event of HOOK_EVENTS) expect(out).toMatch(new RegExp(`[ ,]${event}[ ,]`))
+  })
+
+  it("help names the registry's harnesses and default, from the registry, not core", () => {
+    const out = repo().cli("help").out
+    expect(out).toContain(`(harnesses: ${HARNESS_NAMES.join(", ")}; default harness: ${DEFAULT_HARNESS})`)
+    expect(out).not.toContain("<hook details>")
+    const third = renderUsage(["session-start", "stop", "idle"], ["claude", "agy", "other"], "claude")
+    expect(third).toContain("session-start, stop or idle")
+    expect(third).toContain("(harnesses: claude, agy, other; default harness: claude)")
   })
 
   it("show prints each record in full after its file path", () => {

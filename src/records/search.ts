@@ -15,8 +15,16 @@ export interface RecordFilter {
 
 export interface SearchMatch {
   record: AdrRecord
+  /** The sum over query words of the word's field points times its rarity, `ln(1 + N / df)`. */
   score: number
+  /** `score` as a fraction of what a record matching every query word in every field would score. */
+  share: number
   viaTags: string[]
+}
+
+/** A search's words: the query lowercased, punctuation-trimmed, generic words dropped, each once. */
+function queryTerms(text: string): string[] {
+  return [...new Set(tokenizeQuery(text).filter((w) => !GENERIC_WORDS.has(w)))]
 }
 
 function parseStatusFilter(value: string | undefined): readonly RecordStatus[] {
@@ -51,11 +59,22 @@ export function list(records: readonly AdrRecord[], filter: RecordFilter): AdrRe
   return filterRecords(records, filter).sort(newestFirst)
 }
 
+/** Field points of one query word for one record: +3 slug/title, +2 Decision/Context/Reuse or failing that an own tag, +1 other sections. */
+const FULL_POINTS = 6
+
+/** Rounds a score so sums equal in exact arithmetic but apart by floating-point error (`3·ln 4`, `6·ln 2`) tie. */
+const rounded = (n: number): number => Math.round(n * 1e9) / 1e9
+
 /**
- * Ranks records against `text` using punctuation-stripped, stopword-filtered, whole-word stemmed matching:
+ * Ranks records against `text` using punctuation-stripped, stopword-filtered, whole-word stemmed matching. Each query
+ * word earns field points per record:
  * - +3 for a slug or title match
- * - +2 for a Decision, Context, or Reuse match — or, failing that, a tag name/keyword match
+ * - +2 for a Decision, Context, or Reuse match — or, failing that, a tag name/keyword match on one of its own tags
  * - +1 for a match in any remaining section
+ * and weighs its rarity, `ln(1 + N / df)`: N records searched (after the filter), df of them matched by the word in
+ * any field or through an own tag, so a word in every record weighs least (ln 2), never 0. A record's score is the
+ * sum of points times weight over the query words; records matching any word are returned, by score, then newest
+ * first.
  */
 export function search(
   records: readonly AdrRecord[],
@@ -63,11 +82,13 @@ export function search(
   filter: RecordFilter,
   vocab: Vocabulary,
 ): SearchMatch[] {
-  const terms = tokenizeQuery(text).filter((w) => !GENERIC_WORDS.has(w))
+  const terms = queryTerms(text)
   if (terms.length === 0) return []
 
-  const scored: SearchMatch[] = []
-  for (const r of filterRecords(records, filter)) {
+  const searched = filterRecords(records, filter)
+  const tagsFor = new Map(terms.map((t) => [t, vocab.tagsForWord(t)]))
+  const hits: { record: AdrRecord; points: number[]; viaTags: string[] }[] = []
+  for (const r of searched) {
     const headRaw = `${r.slug} ${r.title}`
     const headLower = headRaw.toLowerCase()
     const headStems = buildStemSet(headRaw)
@@ -83,24 +104,34 @@ export function search(
     const restLower = restRaw.toLowerCase()
     const restStems = buildStemSet(restRaw)
 
-    const own = r.tags
-    let score = 0
     const viaTags: string[] = []
-
-    for (const term of terms) {
-      if (matchesTerm(headLower, headStems, term)) score += 3
-      if (matchesTerm(restLower, restStems, term)) score += 1
+    const points = terms.map((term) => {
+      let p = 0
+      if (matchesTerm(headLower, headStems, term)) p += 3
+      if (matchesTerm(restLower, restStems, term)) p += 1
       if (matchesTerm(primaryLower, primaryStems, term)) {
-        score += 2
-        continue
+        p += 2
+      } else {
+        const via = (tagsFor.get(term) ?? []).filter((t) => r.tags.includes(t))
+        if (via.length > 0) {
+          p += 2
+          for (const t of via) if (!viaTags.includes(t)) viaTags.push(t)
+        }
       }
-      const via = vocab.tagsForWord(term).filter((t) => own.includes(t))
-      if (via.length === 0) continue
-      score += 2
-      for (const t of via) if (!viaTags.includes(t)) viaTags.push(t)
-    }
-
-    if (score > 0) scored.push({ record: r, score, viaTags })
+      return p
+    })
+    if (points.some((p) => p > 0)) hits.push({ record: r, points, viaTags })
   }
-  return scored.sort((a, b) => b.score - a.score || newestFirst(a.record, b.record))
+
+  const weights = terms.map((_, i) => {
+    const df = hits.filter((h) => h.points[i] > 0).length
+    return df === 0 ? 0 : Math.log(1 + searched.length / df)
+  })
+  const ceiling = weights.reduce((sum, w) => sum + FULL_POINTS * w, 0)
+  return hits
+    .map(({ record, points, viaTags }) => {
+      const score = rounded(points.reduce((sum, p, i) => sum + p * weights[i], 0))
+      return { record, score, share: ceiling > 0 ? score / ceiling : 0, viaTags }
+    })
+    .sort((a, b) => b.score - a.score || newestFirst(a.record, b.record))
 }

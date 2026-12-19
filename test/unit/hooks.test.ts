@@ -33,7 +33,7 @@ import { LintStopCheck } from "../../src/hooks/checks/lint.ts"
 import { HookEngine, createDefaultHookEngine, type StopDecision } from "../../src/hooks/engine.ts"
 import { matchScopedRules, splitGlobs } from "../../src/hooks/rules.ts"
 import { isChochinExecutable, parseShellCommand, type ParseShellOptions } from "../../src/hooks/shell.ts"
-import { AdrBriefingSource } from "../../src/hooks/sources/adr.ts"
+import { AdrBriefingSource, GUIDANCE_KEYS } from "../../src/hooks/sources/adr.ts"
 import { FileSessionStore, seen, type PendingItem } from "../../src/hooks/state.ts"
 import { locateRepos } from "../../src/hooks/workspace.ts"
 import { BUNDLE_PATH, PLUGIN_DIR, makeRepo, record, type RepoFixture } from "../fixture.ts"
@@ -229,15 +229,69 @@ describe("post-read hook (claude)", () => {
     const r = repo().write("docs/chochin/adr/a.md", record({ title: "A" }))
     expect(claudePostRead(read(r, "src/service.cs"), { stateDir: stateDir() }).split("\n")).toEqual([
       "Records that apply to what you just read (each is told once; full record: read the file path shown or run `chochin show <slug>`; `chochin for <path>` lists them again):",
-      "  a  [accepted]  A — Do the thing.  (docs/chochin/adr/a.md; scope src/**)",
+      "  a  [accepted]  A — Do the thing.  (docs/chochin/adr/a.md; scope src/** matches src/service.cs)",
       "Follow the accepted records. If the change would contradict one, stop and ask; changing it means superseding it (chochin:maintain skill).",
     ])
+  })
+
+  describe("each reason names what matched (the glob and its file, or the marker)", () => {
+    // A record scoped to stores and queries, read by one shell command with a file under lib/ (the CMS session).
+    const cms = (): RepoFixture =>
+      repo()
+        .write("src/queries/themes.ts", "export const q = 1\n")
+        .write("src/lib/theme-utils.ts", "export const u = 1\n")
+        .write("src/lib/marked.ts", "// ADR store: kept in the store\nexport const m = 1\n")
+        .write("docs/chochin/adr/store.md", record({ title: "Store", scope: ["src/stores/**", "src/queries/**"] }))
+        .commit()
+    const storeLine = (out: string): string => out.split("\n").find((l) => l.startsWith("  store  [")) ?? ""
+
+    it("a shell read of several files names the file a glob matched, not just the glob", () => {
+      const r = cms()
+      const out = claudePostRead(bash(r, "sed -n 1,60p src/lib/theme-utils.ts; cat src/queries/themes.ts"), {
+        stateDir: stateDir(),
+      })
+      expect(storeLine(out)).toContain("(docs/chochin/adr/store.md; scope src/queries/** matches src/queries/themes.ts)")
+      expect(storeLine(out)).not.toContain("src/stores/**")
+      expect(storeLine(out)).not.toContain("theme-utils")
+    })
+
+    it("a marker names its file and line; a glob that matched nothing is not named", () => {
+      const r = cms()
+      const out = claudePostRead(read(r, "src/lib/marked.ts"), { stateDir: stateDir() })
+      expect(storeLine(out)).toContain("(docs/chochin/adr/store.md; marker src/lib/marked.ts:1)")
+    })
+
+    it("a briefing queued by one read still names its file when a later read tells it", () => {
+      const r = cms()
+      const decision = `Decide it ${"with many words ".repeat(20)}now.`
+      for (let i = 0; i < 40; i++) {
+        r.write(`docs/chochin/adr/q${i}.md`, record({ title: `Queued ${i}`, decision, scope: ["src/queries/**"] }))
+      }
+      r.commit()
+      const dir = stateDir()
+      const first = claudePostRead(read(r, "src/queries/themes.ts"), { stateDir: dir })
+      expect(storeLine(first)).toBe("")
+      const later = claudePostRead(read(r, "src/lib/theme-utils.ts"), { stateDir: dir })
+      expect(storeLine(later)).toContain("scope src/queries/** matches src/queries/themes.ts")
+    })
+
+    it("names at most two files per glob, and the edit pause (one file, named in its header) none", () => {
+      const r = repo()
+        .write("src/a.ts", "a\n")
+        .write("src/b.ts", "b\n")
+        .write("src/c.ts", "c\n")
+        .write("docs/chochin/adr/a.md", record({ title: "A" }))
+        .commit()
+      const out = claudePostRead(bash(r, "cat src/a.ts src/b.ts src/c.ts"), { stateDir: stateDir() })
+      expect(out).toContain("scope src/** matches src/a.ts, src/b.ts and 1 more)")
+      expect(claudePreEdit(edit(r, "src/a.ts"), { stateDir: stateDir() })).toContain("(docs/chochin/adr/a.md; scope src/**)")
+    })
   })
 
   it.each([
     "cat src/service.cs",
     "sed -n '1,40p' src/service.cs | head",
-    "git mv src/service.cs src/moved.cs",
+    "git blame src/service.cs",
     "grep -n Delete --include=x src/service.cs",
   ])("finds the files a Bash command names: %s", (command) => {
     const r = repo().write("docs/chochin/adr/a.md", record())
@@ -276,14 +330,26 @@ describe("post-read hook (claude)", () => {
 
   it.each<[string, (r: RepoFixture) => ClaudeHookInput]>([
     ["reading the record", (r) => read(r, "docs/chochin/adr/a.md")],
-    ["running chochin on it", (r) => bash(r, "chochin set a --scope 'src/**'")],
-    ["running the vendored build on it", (r) => bash(r, "node tools/chochin.mjs refs a")],
+    ["chochin show on it", (r) => bash(r, "chochin show a")],
+    ["the vendored build's show on it", (r) => bash(r, "node tools/chochin.mjs show a")],
   ])("treats a record as known after %s", (_, known) => {
     const r = repo().write("docs/chochin/adr/a.md", record())
     const dir = stateDir()
     expect(claudePostRead(known(r), { stateDir: dir })).toBe("")
     expect(claudePreEdit(edit(r, "src/service.cs"), { stateDir: dir })).toBe("")
   })
+
+  it.each(["chochin refs a", "chochin set a --tags api", "chochin resolve a", "chochin deprecate a --reason x"])(
+    "still pauses the first edit after %s, which takes the slug without showing the record",
+    (cmd) => {
+      const r = repo().write("docs/chochin/adr/a.md", record())
+      const dir = stateDir()
+      claudePostRead(bash(r, cmd), { stateDir: dir })
+      const paused = claudePreEdit(edit(r, "src/service.cs"), { stateDir: dir })
+      expect(paused).toContain("Edit paused once")
+      expect(paused).toContain("Do the thing.")
+    },
+  )
 
   describe("path-scoped rules", () => {
     const RULE = '---\npaths:\n  - "src/**"\n---\n\n# Src rule\n\nDo X.\n'
@@ -293,19 +359,16 @@ describe("post-read hook (claude)", () => {
         .write(".claude/rules/area/web.md", '---\npaths: ["web/**"]\n---\n\n# Web rule\n')
         .write(".claude/rules/global.md", "# Global rule\n")
 
-    it("adds the rules a Bash read's files match, each once, and again after a compaction", () => {
+    it("adds the rules a Bash read's files match, compact (path and title), each once, and again after a compaction", () => {
       const r = withRules(repo())
       const dir = stateDir()
       expect(claudePostRead(bash(r, "cat src/service.cs"), { stateDir: dir }).split("\n")).toEqual([
         "Rules that apply to what you just read (each is told once):",
-        "--- .claude/rules/area/src.md",
-        "# Src rule",
-        "",
-        "Do X.",
+        "--- .claude/rules/area/src.md: Src rule (read this rule file before changing what it covers)",
       ])
       expect(claudePostRead(bash(r, "cat src/service.cs"), { stateDir: dir })).toBe("")
       new ClaudeAdapter({ stateDir: dir }).handle("session-start", { session_id: "s1", cwd: r.root, source: "compact" })
-      expect(claudePostRead(bash(r, "cat src/service.cs"), { stateDir: dir })).toContain("# Src rule")
+      expect(claudePostRead(bash(r, "cat src/service.cs"), { stateDir: dir })).toContain("src.md: Src rule")
     })
 
     it("only marks them after a Read, which Claude Code answers with them itself", () => {
@@ -322,7 +385,7 @@ describe("post-read hook (claude)", () => {
         { ...bash(r, `cd ${r.root} && cat src/service.cs`), cwd: other.root },
         { stateDir: stateDir() },
       )
-      expect(out.indexOf("a  [accepted]")).toBeLessThan(out.indexOf("# Src rule"))
+      expect(out.indexOf("a  [accepted]")).toBeLessThan(out.indexOf("src.md: Src rule"))
       expect(out).not.toContain("Other rule")
     })
   })
@@ -360,10 +423,15 @@ describe("stop hook (claude)", () => {
   describe("long comments", () => {
     const LONG = "// one\n// two\n// three\n"
     const input = (r: RepoFixture): ClaudeHookInput => ({ session_id: "s1", cwd: r.root })
+    // H2: the comment check looks only at files the session wrote, so each test writes src/a.ts through pre-edit.
+    const owned = (r: RepoFixture, dir = stateDir()): string => {
+      claudePreEdit({ session_id: "s1", cwd: r.root, tool_input: { file_path: join(r.root, "src/a.ts") } }, { stateDir: dir })
+      return dir
+    }
 
     it("blocks on a long comment in the changes, pointing at flow 7", () => {
       const r = repo().write("src/a.ts", LONG)
-      const { block, reason } = claudeStop(input(r), { stateDir: stateDir() })
+      const { block, reason } = claudeStop(input(r), { stateDir: owned(r) })
       expect(block).toBe(true)
       expect(reason.split("\n")).toEqual([
         "1 comment(s) longer than 2 lines in or near your changes. Classify each one by the comment rule in RULES.md before finishing (chochin:maintain flow 7, Long comment):",
@@ -371,9 +439,22 @@ describe("stop hook (claude)", () => {
       ])
     })
 
+    it("leaves out a file whose edit was paused and never sent again; the re-sent edit makes it the session's own", () => {
+      // a covers src/**, so the first edit of src/a.ts pauses; another session then writes the long comment.
+      const r = repo().write("docs/chochin/adr/a.md", record()).write("src/a.ts", "x()\n").commit()
+      const dir = stateDir()
+      expect(claudePreEdit(edit(r, "src/a.ts"), { stateDir: dir })).toContain("Edit paused once")
+      r.write("src/a.ts", LONG)
+      expect(claudeStop(input(r), { stateDir: dir })).toEqual({ block: false, reason: "" })
+      expect(claudePreEdit(edit(r, "src/a.ts"), { stateDir: dir })).not.toContain("Edit paused once")
+      const { block, reason } = claudeStop(input(r), { stateDir: dir })
+      expect(block).toBe(true)
+      expect(reason).toContain("src/a.ts:1  // one")
+    })
+
     it("flags a WHY: block too, so the tag can't switch the check off", () => {
       const r = repo().write("src/a.ts", "// WHY: one\n// two\n// three\n")
-      expect(claudeStop(input(r), { stateDir: stateDir() }).block).toBe(true)
+      expect(claudeStop(input(r), { stateDir: owned(r) }).block).toBe(true)
     })
 
     const changedAfter = (gap: number, comment = LONG): RepoFixture => {
@@ -383,23 +464,25 @@ describe("stop hook (claude)", () => {
     }
 
     it("flags an untouched long comment within 13 lines of a change", () => {
-      const { block, reason } = claudeStop(input(changedAfter(13)), { stateDir: stateDir() })
+      const r = changedAfter(13)
+      const { block, reason } = claudeStop(input(r), { stateDir: owned(r) })
       expect(block).toBe(true)
       expect(reason).toContain("src/a.ts:1  // one")
     })
 
     it("ignores long comments further than 13 lines from the changes", () => {
-      expect(claudeStop(input(changedAfter(14)), { stateDir: stateDir() }).block).toBe(false)
+      const r = changedAfter(14)
+      expect(claudeStop(input(r), { stateDir: owned(r) }).block).toBe(false)
     })
 
     it("skips an untouched WHY: block near a change, since it's already classified", () => {
       const r = changedAfter(1, "// WHY: one\n// two\n// three\n")
-      expect(claudeStop(input(r), { stateDir: stateDir() }).block).toBe(false)
+      expect(claudeStop(input(r), { stateDir: owned(r) }).block).toBe(false)
     })
 
     it("flags a block once per session, and again once it's edited", () => {
       const r = repo().write("src/a.ts", LONG)
-      const dir = stateDir()
+      const dir = owned(r)
       expect(claudeStop(input(r), { stateDir: dir }).block).toBe(true)
       expect(claudeStop(input(r), { stateDir: dir }).block).toBe(false)
       r.write("src/a.ts", "// one\n// two\n// three, edited\n")
@@ -408,13 +491,63 @@ describe("stop hook (claude)", () => {
 
     it("lists lint errors first, then the comments, in one reason", () => {
       const r = repo().write("docs/chochin/adr/a.md", broken).write("src/a.ts", LONG)
-      const { reason } = claudeStop(input(r), { stateDir: stateDir() })
+      const { reason } = claudeStop(input(r), { stateDir: owned(r) })
       expect(reason.indexOf("scope glob matches no file")).toBeLessThan(reason.indexOf("src/a.ts:1"))
     })
 
     it("lets the turn end once it has already blocked", () => {
       const r = repo().write("src/a.ts", LONG)
-      expect(claudeStop({ ...input(r), stop_hook_active: true }, { stateDir: stateDir() }).block).toBe(false)
+      expect(claudeStop({ ...input(r), stop_hook_active: true }, { stateDir: owned(r) }).block).toBe(false)
+    })
+  })
+
+  // stop_hook_active is set after any Stop hook's block (a test gate, /goal), not only chochin's: with a prompt_id as
+  // the turn key the engine ignores it and blocks once per prompt and set of dirty repos.
+  describe("with a prompt_id", () => {
+    const LONG = "// one\n// two\n// three\n"
+    const at = (r: RepoFixture, prompt: string | undefined, active: boolean): ClaudeHookInput => ({
+      session_id: "s1",
+      cwd: r.root,
+      ...(prompt ? { prompt_id: prompt } : {}),
+      stop_hook_active: active,
+    })
+    const write = (r: RepoFixture, dir: string): void => {
+      claudePreEdit({ session_id: "s1", cwd: r.root, tool_input: { file_path: join(r.root, "src/a.ts") } }, { stateDir: dir })
+      r.write("src/a.ts", LONG)
+    }
+
+    it("checks after another hook's block continued the turn", () => {
+      const r = repo().write("src/a.ts", "x()\n").commit()
+      const dir = stateDir()
+      expect(claudeStop(at(r, "p1", false), { stateDir: dir }).block).toBe(false)
+      write(r, dir)
+      const { block, reason } = claudeStop(at(r, "p1", true), { stateDir: dir })
+      expect(block).toBe(true)
+      expect(reason).toContain("src/a.ts:1  // one")
+    })
+
+    it("does not block again right after its own block with nothing written; a write in between checks again", () => {
+      const r = repo().write("docs/chochin/adr/a.md", broken)
+      const dir = stateDir()
+      expect(claudeStop(at(r, "p1", false), { stateDir: dir }).block).toBe(true)
+      expect(claudeStop(at(r, "p1", true), { stateDir: dir }).block).toBe(false)
+      write(r, dir)
+      expect(claudeStop(at(r, "p1", true), { stateDir: dir }).block).toBe(true)
+    })
+
+    it("blocks again on the next prompt", () => {
+      const r = repo().write("docs/chochin/adr/a.md", broken)
+      const dir = stateDir()
+      expect(claudeStop(at(r, "p1", false), { stateDir: dir }).block).toBe(true)
+      expect(claudeStop(at(r, "p2", false), { stateDir: dir }).block).toBe(true)
+    })
+
+    it("without a prompt_id, stop_hook_active still lets the turn end", () => {
+      const r = repo().write("src/a.ts", "x()\n").commit()
+      const dir = stateDir()
+      write(r, dir)
+      expect(claudeStop(at(r, undefined, true), { stateDir: dir }).block).toBe(false)
+      expect(claudeStop(at(r, undefined, false), { stateDir: dir }).block).toBe(true)
     })
   })
 })
@@ -565,7 +698,7 @@ describe("a session across several repos (claude)", () => {
     const r = repo().write("docs/chochin/adr/a.md", record())
     const other = repo().write("docs/chochin/adr/a.md", record())
     const dir = stateDir()
-    claudePostRead(bash(r, `chochin -C ${other.root} refs a`), { stateDir: dir })
+    claudePostRead(bash(r, `chochin -C ${other.root} show a`), { stateDir: dir })
     expect(claudePreEdit({ ...edit(other, "src/service.cs"), cwd: r.root }, { stateDir: dir })).toBe("")
     expect(claudePreEdit(edit(r, "src/service.cs"), { stateDir: dir })).toContain("a  [accepted]")
   })
@@ -625,6 +758,27 @@ describe("Antigravity (agy) adapter & deferred delivery", () => {
       expect(text).toContain("node '/Users/dev/it'\\''s/plugins/chochin/lib/chochin.mjs' search <topic>")
       expect(text).toContain("maintain skill")
       expect(text).not.toContain("chochin:maintain")
+      // chochin's own output and skill say `chochin …`, which is no command in agy's shell.
+      expect(text).toContain(
+          "`chochin` is not a command in this shell: wherever chochin's output or the maintain skill says `chochin <args>`, run `node '/Users/dev/it'\\''s/plugins/chochin/lib/chochin.mjs' <args>`.",
+      )
+    })
+
+    it("says what `chochin` stands for in a multi-repo workspace too; Claude Code, where it is a command, does not", () => {
+      const a = repo()
+      const b = repo()
+      const agy = injectedText(
+        handleAgy(
+          "session-start",
+          { conversationId: "conv-alias", workspacePaths: [a.root, b.root], cwd: a.root },
+          { stateDir: stateDir(), bundle: "/opt/chochin.mjs", platform: "darwin" },
+        ),
+      )
+      expect(agy?.split("\n").at(-1)).toBe(
+        "`chochin` is not a command in this shell: wherever chochin's output or the maintain skill says `chochin <args>`, run `node '/opt/chochin.mjs' <args>`.",
+      )
+      const claude = engine().onSessionStart({ scope: { agentKey: null, sessionKey: null }, workspaceDirs: [a.root] }, claudeContext())
+      expect(claude).not.toContain("is not a command")
     })
 
     it("lists multiple distinct workspace repos when workspacePaths contains more than one ADR repo", () => {
@@ -755,14 +909,16 @@ describe("Antigravity (agy) adapter & deferred delivery", () => {
 
       const afterFlush = store.read(conv)
       expect(afterFlush.pending).toEqual([])
-      expect(afterFlush.shown).toHaveLength(3)
+      // The three records, and the once-per-agent guidance for accepted records.
+      expect(afterFlush.shown).toHaveLength(4)
+      expect(afterFlush.shown).toContain(GUIDANCE_KEYS.accepted)
 
       expect(handleAgy("pre-invocation", { conversationId: conv }, opts)).toBe("{}")
     })
   })
 
   describe("same-turn read_file + edit_file pre-edit guard", () => {
-    it("denies edit_file ONCE with ADR A only (never rule R), then PreInvocation flushes ONLY surviving rule R", () => {
+    it("denies edit_file ONCE with ADR A, the queued rule R ahead of it (H4), then PreInvocation has nothing left", () => {
       const r = repo()
         .write("docs/chochin/adr/a.md", record({ title: "ADR A", scope: ["src/**"] }))
         .write(".agents/rules/src.md", '---\ntrigger: glob\nglobs: "src/**"\n---\n\n# Rule R\n\nFollow rule R.\n')
@@ -798,8 +954,11 @@ describe("Antigravity (agy) adapter & deferred delivery", () => {
       expect(denyOut.decision).toBe("deny")
       expect(denyOut.reason).toContain("a  [accepted]")
       expect(denyOut.reason).toContain("docs/chochin/adr/a.md")
-      expect(denyOut.reason).not.toContain("Rule R")
-      expect(denyOut.reason).not.toContain("Follow rule R")
+      // H4: the pause carries what was queued, ahead of its own records; the record told by the pause is not repeated.
+      expect(denyOut.reason).toContain("--- .agents/rules/src.md")
+      const reason = denyOut.reason ?? ""
+      expect(reason.indexOf("Follow rule R.")).toBeLessThan(reason.indexOf("Edit paused once"))
+      expect(denyOut.reason).not.toContain("Records that apply")
 
       const allowOut = JSON.parse(
         handleAgy(
@@ -813,13 +972,6 @@ describe("Antigravity (agy) adapter & deferred delivery", () => {
         ),
       ) as AgyDecisionOutput
       expect(allowOut).toEqual({ decision: "allow" })
-
-      const flushOut = handleAgy("pre-invocation", { conversationId: conv }, opts)
-      const text = injectedText(flushOut)
-      expect(text).toContain("--- .agents/rules/src.md")
-      expect(text).toContain("Follow rule R.")
-      expect(text).not.toContain("a  [accepted]")
-      expect(text).not.toContain("Records that apply")
 
       expect(handleAgy("pre-invocation", { conversationId: conv }, opts)).toBe("{}")
     })
@@ -862,6 +1014,7 @@ describe("Antigravity (agy) adapter & deferred delivery", () => {
       const r = repo()
         .write("docs/chochin/adr/a.md", record({ scope: ["src/service.cs"] }))
         .write("docs/chochin/adr/b.md", record({ scope: ["src/b.ts"] }))
+        .write("docs/chochin/adr/c.md", record({ scope: ["src/c.ts"] }))
         .write("src/b.ts", "x()\n")
         .commit()
       r.write("src/b.ts", "// one\n// two\n// three\nx()\n")
@@ -871,15 +1024,18 @@ describe("Antigravity (agy) adapter & deferred delivery", () => {
       const opts: AgyAdapterOptions = { stateDir: dir, bundle: BUNDLE_PATH, platform: "darwin" }
       const conv = "conv-compact"
 
-      handleAgy(
-        "pre-edit",
-        {
-          conversationId: conv,
-          workspacePaths: [r.root],
-          toolCall: { name: "edit_file", args: { Path: join(r.root, "src/service.cs") } },
-        },
-        opts,
-      )
+      // Paused once, then re-sent: only the re-sent edit makes the file the session's own.
+      for (let i = 0; i < 2; i++) {
+        handleAgy(
+          "pre-edit",
+          {
+            conversationId: conv,
+            workspacePaths: [r.root],
+            toolCall: { name: "edit_file", args: { Path: join(r.root, "src/service.cs") } },
+          },
+          opts,
+        )
+      }
       handleAgy(
         "pre-edit",
         {
@@ -895,6 +1051,27 @@ describe("Antigravity (agy) adapter & deferred delivery", () => {
           conversationId: conv,
           workspacePaths: [r.root],
           toolCall: { name: "read_file", args: { Path: join(r.root, "src/b.ts") } },
+        },
+        opts,
+      )
+      for (let i = 0; i < 2; i++) {
+        handleAgy(
+          "pre-edit",
+          {
+            conversationId: conv,
+            workspacePaths: [r.root],
+            toolCall: { name: "edit_file", args: { Path: join(r.root, "src/b.ts") } },
+          },
+          opts,
+        )
+      }
+      // The pause told b, so its queued copy is gone (H4); a read of another file leaves something queued.
+      handleAgy(
+        "post-read",
+        {
+          conversationId: conv,
+          workspacePaths: [r.root],
+          toolCall: { name: "read_file", args: { Path: join(r.root, "src/c.ts") } },
         },
         opts,
       )
@@ -970,9 +1147,6 @@ describe("Antigravity (agy) adapter & deferred delivery", () => {
       ["terminationReason: USER_CANCELED", { terminationReason: "USER_CANCELED" }],
       ["terminationReason: ERROR", { terminationReason: "ERROR" }],
       ["terminationReason: MAX_INVOCATIONS", { terminationReason: "MAX_INVOCATIONS" }],
-      ["continuationActive: true", { terminationReason: "NO_TOOL_CALL", continuationActive: true }],
-      ["executionNum > 0", { terminationReason: "NO_TOOL_CALL", executionNum: 1 }],
-      ["fullyIdle: false", { terminationReason: "NO_TOOL_CALL", fullyIdle: false }],
     ])("returns decision: allow on %s", (_, overrides) => {
       const r = repo().write("docs/chochin/adr/a.md", broken)
       const out = JSON.parse(
@@ -983,6 +1157,19 @@ describe("Antigravity (agy) adapter & deferred delivery", () => {
         ),
       ) as AgyDecisionOutput
       expect(out).toEqual({ decision: "allow" })
+    })
+
+    it("still checks while a background command runs (fullyIdle: false): agy compares shell calls at their post hook", () => {
+      const r = repo().write("docs/chochin/adr/a.md", broken)
+      const out = JSON.parse(
+        handleAgy(
+          "stop",
+          { conversationId: "s-busy", workspacePaths: [r.root], terminationReason: "NO_TOOL_CALL", fullyIdle: false },
+          { stateDir: stateDir(), bundle: BUNDLE_PATH },
+        ),
+      ) as AgyDecisionOutput
+      expect(out.decision).toBe("continue")
+      expect(out.reason).toContain("scope glob matches no file: nowhere/**")
     })
 
     it("never loops on identical lint errors within the same user turn even if continuationActive is omitted", () => {
@@ -1011,6 +1198,11 @@ describe("Antigravity (agy) adapter & deferred delivery", () => {
         terminationReason: "NO_TOOL_CALL",
         lastUserInput: "turn 1",
       }
+      handleAgy(
+        "pre-edit",
+        { conversationId: "s-both", workspacePaths: [r.root], toolCall: { name: "edit_file", args: { Path: join(r.root, "src/a.ts") } } },
+        opts,
+      )
       const first = JSON.parse(handleAgy("stop", turn1, opts)) as AgyDecisionOutput
       expect(first.decision).toBe("continue")
       expect(first.reason).toContain("scope glob matches no file")
@@ -1063,6 +1255,30 @@ describe("generalized rules.ts & two-pass mirror dedupe", () => {
     expect(matchScopedRules(r.root, ["README.md"]).items).toEqual([])
   })
 
+  it("reads .claude/rules paths as Claude Code does: a YAML list or a comma string, a slash-free glob at any depth", () => {
+    const r = repo()
+      .write(".claude/rules/list.md", '---\npaths: ["src/**/*.ts", "lib/**/*.ts"]\n---\n\n# List form\n')
+      .write(".claude/rules/comma.md", '---\npaths: "src/**/*.ts, lib/**/*.ts"\n---\n\n# Comma form\n')
+      .write(".claude/rules/anywhere.md", '---\npaths: ["*.md"]\n---\n\n# Any depth\n')
+      .write(".claude/rules/rooted.md", '---\npaths: ["/*.txt"]\n---\n\n# Root only\n')
+      .write(".claude/rules/dir.md", '---\npaths: ["src/components/*.tsx"]\n---\n\n# Components\n')
+    const files = (rel: string): string[] => matchScopedRules(r.root, [rel]).items.map((i) => i.data.file as string)
+    expect(files("src/a.ts")).toEqual([".claude/rules/comma.md", ".claude/rules/list.md"])
+    expect(files("lib/b.ts")).toEqual([".claude/rules/comma.md", ".claude/rules/list.md"])
+    expect(files("docs/guide/x.md")).toEqual([".claude/rules/anywhere.md"])
+    expect(files("x.md")).toEqual([".claude/rules/anywhere.md"])
+    expect(files("notes.txt")).toEqual([".claude/rules/rooted.md"])
+    expect(files("docs/notes.txt")).toEqual([])
+    expect(files("src/components/a.tsx")).toEqual([".claude/rules/dir.md"])
+    expect(files("web/src/components/a.tsx")).toEqual([])
+  })
+
+  it("leaves .agents/rules globs as written: a slash-free glob matches at the root only", () => {
+    const r = repo().write(".agents/rules/ts.md", '---\ntrigger: glob\nglobs: "*.ts"\n---\n\n# TS\n')
+    expect(matchScopedRules(r.root, ["top.ts"]).items).toHaveLength(1)
+    expect(matchScopedRules(r.root, ["src/a.ts"]).items).toEqual([])
+  })
+
   it("discovers nested rule files under .claude/rules/nested/sub.md", () => {
     const r = repo().write(
       ".claude/rules/nested/sub.md",
@@ -1084,7 +1300,7 @@ describe("generalized rules.ts & two-pass mirror dedupe", () => {
     const dir = stateDir()
     const out = claudePostRead(bash(r, "cat src/service.cs"), { stateDir: dir })
     expect(out).toContain("a  [accepted]")
-    expect(out).toContain("# Good rule")
+    expect(out).toContain("good.md: Good rule")
     expect(out).not.toContain("# Broken")
     expect(out).not.toContain("# Empty glob")
   })
@@ -1100,7 +1316,9 @@ describe("generalized rules.ts & two-pass mirror dedupe", () => {
     expect(claudePostRead(bash(r, "cat src/service.cs"), { stateDir: claudeDir })).toBe("")
 
     const bashOut = claudePostRead(bash(r, "cat src/service.cs"), { stateDir: stateDir() })
-    expect(bashOut.match(/Never bypass the boundary\./g)).toHaveLength(1)
+    // A shell read tells the rule compact: one path and title for the two mirrors.
+    expect(bashOut.match(/rules\/foo\.md: Shared Rule/g)).toHaveLength(1)
+    expect(bashOut).not.toContain("Never bypass the boundary.")
 
     const agyDir = stateDir()
     const opts: AgyAdapterOptions = { stateDir: agyDir, bundle: BUNDLE_PATH, platform: "darwin" }
@@ -1151,7 +1369,7 @@ describe("shell.ts edge cases", () => {
     expect(slugsInChochinCommands("npx --yes chochin show foo bar", r.root).get(r.root)).toEqual(["foo", "bar"])
     expect(slugsInChochinCommands("node tools\\chochin.mjs show foo", r.root).get(r.root)).toEqual(["foo"])
     expect(
-      slugsInChochinCommands('node.exe "C:\\Users\\v\\plugins\\chochin\\lib\\chochin.mjs" refs bar', r.root).get(r.root),
+      slugsInChochinCommands('node.exe "C:\\Users\\v\\plugins\\chochin\\lib\\chochin.mjs" show bar', r.root).get(r.root),
     ).toEqual(["bar"])
     expect(isChochinExecutable("C:\\Users\\v\\chochin.cmd")).toBe(true)
     expect(isChochinExecutable("tools\\chochin.mjs")).toBe(true)
@@ -1164,9 +1382,10 @@ describe("shell.ts edge cases", () => {
     expect(slugsInChochinCommands("chochin list --status accepted", r.root).size).toBe(0)
     expect(slugsInChochinCommands("chochin lint", r.root).size).toBe(0)
     expect(slugsInChochinCommands("chochin show", r.root).size).toBe(0)
-    expect(slugsInChochinCommands("chochin set my-slug --scope src/a.ts --exemplar src/a.ts", r.root).get(r.root)).toEqual([
-      "my-slug",
-    ])
+    expect(slugsInChochinCommands("chochin set my-slug --scope src/a.ts --exemplar src/a.ts", r.root).size).toBe(0)
+    expect(slugsInChochinCommands("chochin refs my-slug", r.root).size).toBe(0)
+    expect(slugsInChochinCommands("chochin supersede old-slug my-slug", r.root).size).toBe(0)
+    expect(slugsInChochinCommands("chochin new my-slug --supersedes old-slug", r.root).get(r.root)).toEqual(["my-slug"])
     const parsed = parseShellCommand("chochin search foo && cat src/service.cs", r.root)
     expect(parsed.knownSlugsByRoot.size).toBe(0)
     expect(parsed.files).toEqual([join(r.root, "src/service.cs")])
@@ -1197,7 +1416,12 @@ describe("unborn HEAD and agy Stop loop-breaker recovery", () => {
     mkdirSync(join(root, "src"), { recursive: true })
     writeFileSync(join(root, "src/a.ts"), "// one\n// two\n// three\nx()\n")
 
-    const res = engine(stateDir()).onStop(
+    const dir = stateDir()
+    engine(dir).onPreEdit(
+      { scope: { agentKey: "u1", sessionKey: "u1" }, files: [join(root, "src/a.ts")], cwd: root },
+      agyContext(),
+    )
+    const res = engine(dir).onStop(
       { scope: { agentKey: "u1", sessionKey: "u1" }, workspaceDirs: [root] },
       agyContext(),
     )
@@ -1527,7 +1751,7 @@ describe("HookEngine plug-and-play extensibility", () => {
         items.push({
           sourceId: this.id,
           keys: [key],
-          data: { line: `[custom:${input.ctx.harness}] notice for ${file}` },
+          data: { line: `[custom:${input.ctx.delivery}] notice for ${file}` },
         })
       }
       return { items, silentShownKeys: [] }
@@ -1553,7 +1777,7 @@ describe("HookEngine plug-and-play extensibility", () => {
         flagKeys: [key],
         format(claimedKeys: ReadonlySet<string>): string[] {
           if (!claimedKeys.has(key)) return []
-          return [`[${ctx.harness}] custom stop check triggered${where}`]
+          return [`[${ctx.delivery}] custom stop check triggered${where}`]
         },
       }
     }
@@ -1568,11 +1792,16 @@ describe("HookEngine plug-and-play extensibility", () => {
     const firstRead = JSON.parse(claude.handle("post-read", read(r, "src/service.cs"))) as ClaudeHookOutput
     const claudeText = firstRead.hookSpecificOutput?.additionalContext ?? ""
     expect(claudeText).toContain("a  [accepted]  Decision A")
-    expect(claudeText).toContain("Custom read briefing:\n[custom:claude] notice for src/service.cs")
+    expect(claudeText).toContain("Custom read briefing:\n[custom:inline] notice for src/service.cs")
     expect(claudeText.indexOf("a  [accepted]")).toBeLessThan(claudeText.indexOf("Custom read briefing:"))
     // Deduplicated on subsequent read and edit for the same agent
     expect(claude.handle("post-read", read(r, "src/service.cs"))).toBe("")
-    expect(claude.handle("pre-edit", edit(r, "src/service.cs"))).toBe("")
+    // Not paused again; the first write gets the I2 reminder instead.
+    const reminder = JSON.parse(claude.handle("pre-edit", edit(r, "src/service.cs"))) as ClaudeHookOutput
+    expect(reminder.hookSpecificOutput?.permissionDecision).toBeUndefined()
+    expect(reminder.hookSpecificOutput?.additionalContext).toBe(
+      "Writing src/service.cs: records in force: a (Decision A).",
+    )
 
     const agy = new AgyAdapter({ engine: customEngine, bundle: BUNDLE_PATH })
     const conv = "custom-agy-conv"
@@ -1585,7 +1814,7 @@ describe("HookEngine plug-and-play extensibility", () => {
     ).toBe("{}")
     const agyReadText = injectedText(agy.handle("pre-invocation", { conversationId: conv })) ?? ""
     expect(agyReadText).toContain("a  [accepted]  Decision A")
-    expect(agyReadText).toContain("Custom read briefing:\n[custom:agy] notice for src/service.cs")
+    expect(agyReadText).toContain("Custom read briefing:\n[custom:deferred] notice for src/service.cs")
     expect(agyReadText.indexOf("a  [accepted]")).toBeLessThan(agyReadText.indexOf("Custom read briefing:"))
     // Already shown after flush
     expect(agy.handle("pre-invocation", { conversationId: conv })).toBe("{}")
@@ -1601,7 +1830,7 @@ describe("HookEngine plug-and-play extensibility", () => {
     ) as AgyDecisionOutput
     expect(paused.decision).toBe("deny")
     expect(paused.reason).toContain("a  [accepted]  Decision A")
-    expect(paused.reason).toContain("Custom edit pause:\n[custom:agy] notice for src/service.cs")
+    expect(paused.reason).toContain("Custom edit pause:\n[custom:deferred] notice for src/service.cs")
     expect(
       JSON.parse(
         agy.handle("pre-edit", {
@@ -1620,7 +1849,7 @@ describe("HookEngine plug-and-play extensibility", () => {
 
     const claude = new ClaudeAdapter({ engine: customEngine })
     const firstClaudeStop = JSON.parse(claude.handle("stop", { session_id: "s-custom", cwd: r.root })) as ClaudeHookOutput
-    expect(firstClaudeStop).toEqual({ decision: "block", reason: "[claude] custom stop check triggered" })
+    expect(firstClaudeStop).toEqual({ decision: "block", reason: "[inline] custom stop check triggered" })
     // Flagged once per session, so a second stop passes
     expect(claude.handle("stop", { session_id: "s-custom", cwd: r.root })).toBe("")
 
@@ -1628,7 +1857,7 @@ describe("HookEngine plug-and-play extensibility", () => {
     const firstAgyStop = JSON.parse(
       agy.handle("stop", { conversationId: "agy-custom", workspacePaths: [r.root], terminationReason: "NO_TOOL_CALL" }),
     ) as AgyDecisionOutput
-    expect(firstAgyStop).toEqual({ decision: "continue", reason: "[agy] custom stop check triggered" })
+    expect(firstAgyStop).toEqual({ decision: "continue", reason: "[deferred] custom stop check triggered" })
     expect(
       JSON.parse(
         agy.handle("stop", {
