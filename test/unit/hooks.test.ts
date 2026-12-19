@@ -63,21 +63,21 @@ function engine(dir?: string): HookEngine {
 }
 
 function claudePreEdit(input: ClaudeHookInput, opts: { stateDir?: string } = {}): string {
-  const raw = new ClaudeAdapter(opts).handle("pre-edit", input)
+  const raw = new ClaudeAdapter({ platform: "linux", ...opts }).handle("pre-edit", input)
   if (!raw) return ""
   const parsed = JSON.parse(raw) as ClaudeHookOutput
   return parsed.hookSpecificOutput?.permissionDecisionReason ?? ""
 }
 
 function claudePostRead(input: ClaudeHookInput, opts: { stateDir?: string } = {}): string {
-  const raw = new ClaudeAdapter(opts).handle("post-read", input)
+  const raw = new ClaudeAdapter({ platform: "linux", ...opts }).handle("post-read", input)
   if (!raw) return ""
   const parsed = JSON.parse(raw) as ClaudeHookOutput
   return parsed.hookSpecificOutput?.additionalContext ?? ""
 }
 
 function claudeStop(input: ClaudeHookInput, opts: { stateDir?: string } = {}): StopDecision {
-  const raw = new ClaudeAdapter(opts).handle("stop", input)
+  const raw = new ClaudeAdapter({ platform: "linux", ...opts }).handle("stop", input)
   if (!raw) return { block: false, reason: "" }
   const parsed = JSON.parse(raw) as ClaudeHookOutput
   return { block: parsed.decision === "block", reason: parsed.reason ?? "" }
@@ -201,7 +201,7 @@ describe("pre-edit hook (claude)", () => {
 
   it("handles NotebookEdit via notebook_path in addition to Edit/Write/MultiEdit", () => {
     const r = repo().write("docs/chochin/adr/nb.md", record({ scope: ["notebooks/**"] }))
-    const adapter = new ClaudeAdapter({ stateDir: stateDir() })
+    const adapter = new ClaudeAdapter({ stateDir: stateDir(), platform: "linux" })
     const raw = adapter.handle("pre-edit", {
       session_id: "s1",
       cwd: r.root,
@@ -367,7 +367,7 @@ describe("post-read hook (claude)", () => {
         "--- .claude/rules/area/src.md: Src rule (read this rule file before changing what it covers)",
       ])
       expect(claudePostRead(bash(r, "cat src/service.cs"), { stateDir: dir })).toBe("")
-      new ClaudeAdapter({ stateDir: dir }).handle("session-start", { session_id: "s1", cwd: r.root, source: "compact" })
+      new ClaudeAdapter({ stateDir: dir, platform: "linux" }).handle("session-start", { session_id: "s1", cwd: r.root, source: "compact" })
       expect(claudePostRead(bash(r, "cat src/service.cs"), { stateDir: dir })).toContain("src.md: Src rule")
     })
 
@@ -554,7 +554,7 @@ describe("stop hook (claude)", () => {
 
 describe("session-start hook (claude)", () => {
   const sessionText = (dir: string): string | null =>
-    engine().onSessionStart({ scope: { agentKey: null, sessionKey: null }, workspaceDirs: [dir] }, claudeContext())
+    engine().onSessionStart({ scope: { agentKey: null, sessionKey: null }, workspaceDirs: [dir] }, claudeContext({ platform: "linux" }))
 
   it("is silent outside any ADR repo", () => {
     expect(sessionText(stateDir())).toBeNull()
@@ -622,27 +622,27 @@ describe("session-start hook (claude)", () => {
     it("is defined in the env file as a function running the plugin's Node bundle, once", () => {
       const file = envFile()
       writeFileSync(file, "export OTHER=1\n")
-      defineCommand({ CLAUDE_PLUGIN_ROOT: "/p/it's", CLAUDE_ENV_FILE: file })
-      defineCommand({ CLAUDE_PLUGIN_ROOT: "/p/it's", CLAUDE_ENV_FILE: file })
+      defineCommand({ CLAUDE_PLUGIN_ROOT: "/p/it's", CLAUDE_ENV_FILE: file }, undefined, "linux")
+      defineCommand({ CLAUDE_PLUGIN_ROOT: "/p/it's", CLAUDE_ENV_FILE: file }, undefined, "linux")
       expect(readFileSync(file, "utf8")).toBe(`export OTHER=1\nchochin() { node '/p/it'\\''s/lib/chochin.mjs' "$@"; }\n`)
     })
 
     it("inserts a leading newline when CLAUDE_ENV_FILE lacks a trailing newline", () => {
       const file = envFile()
       writeFileSync(file, "export OTHER=1")
-      defineCommand({ CLAUDE_PLUGIN_ROOT: "/p/plugin", CLAUDE_ENV_FILE: file })
+      defineCommand({ CLAUDE_PLUGIN_ROOT: "/p/plugin", CLAUDE_ENV_FILE: file }, undefined, "linux")
       expect(readFileSync(file, "utf8")).toBe(`export OTHER=1\nchochin() { node '/p/plugin/lib/chochin.mjs' "$@"; }\n`)
     })
 
     it("names a Windows plugin root with forward slashes", () => {
       const file = envFile()
-      defineCommand({ CLAUDE_PLUGIN_ROOT: "C:\\Users\\v\\chochin", CLAUDE_ENV_FILE: file })
+      defineCommand({ CLAUDE_PLUGIN_ROOT: "C:\\Users\\v\\chochin", CLAUDE_ENV_FILE: file }, undefined, "linux")
       expect(readFileSync(file, "utf8")).toBe(`chochin() { node 'C:/Users/v/chochin/lib/chochin.mjs' "$@"; }\n`)
     })
 
     it("is not defined outside a plugin hook", () => {
       const file = envFile()
-      defineCommand({ CLAUDE_ENV_FILE: file })
+      defineCommand({ CLAUDE_ENV_FILE: file }, undefined, "linux")
       defineCommand({ CLAUDE_PLUGIN_ROOT: PLUGIN_DIR })
       expect(existsSync(file)).toBe(false)
     })
@@ -654,7 +654,7 @@ describe("session-start hook (claude)", () => {
       const dir = stateDir()
       claudePreEdit(edit(r, "src/a.cs"), { stateDir: dir })
       expect(claudePreEdit(edit(r, "src/a.cs"), { stateDir: dir })).toBe("")
-      new ClaudeAdapter({ stateDir: dir }).handle("session-start", { session_id: "s1", cwd: r.root, source: "compact" })
+      new ClaudeAdapter({ stateDir: dir, platform: "linux" }).handle("session-start", { session_id: "s1", cwd: r.root, source: "compact" })
       expect(claudePreEdit(edit(r, "src/a.cs"), { stateDir: dir })).toContain("by-scope")
     })
 
@@ -666,7 +666,7 @@ describe("session-start hook (claude)", () => {
       const input: ClaudeHookInput = { session_id: "s1", cwd: r.root }
       claudePreEdit({ ...edit(other, "src/service.cs"), cwd: r.root }, { stateDir: dir })
       expect(claudeStop(input, { stateDir: dir }).block).toBe(true)
-      new ClaudeAdapter({ stateDir: dir }).handle("session-start", { ...input, source: "compact" })
+      new ClaudeAdapter({ stateDir: dir, platform: "linux" }).handle("session-start", { ...input, source: "compact" })
       const after = claudeStop(input, { stateDir: dir })
       expect(after.block).toBe(true)
       expect(after.reason).not.toContain("src/a.ts:1")
@@ -677,7 +677,7 @@ describe("session-start hook (claude)", () => {
       const r = repo().write("docs/chochin/adr/by-scope.md", record({ scope: ["src/**"] }))
       const dir = stateDir()
       claudePreEdit(edit(r, "src/a.cs"), { stateDir: dir })
-      new ClaudeAdapter({ stateDir: dir }).handle("session-start", { session_id: "s1", cwd: r.root, source: "resume" })
+      new ClaudeAdapter({ stateDir: dir, platform: "linux" }).handle("session-start", { session_id: "s1", cwd: r.root, source: "resume" })
       expect(claudePreEdit(edit(r, "src/a.cs"), { stateDir: dir })).toBe("")
     })
   })
@@ -777,7 +777,7 @@ describe("Antigravity (agy) adapter & deferred delivery", () => {
       expect(agy?.split("\n").at(-1)).toBe(
         "`chochin` is not a command in this shell: wherever chochin's output or the maintain skill says `chochin <args>`, run `node '/opt/chochin.mjs' <args>`.",
       )
-      const claude = engine().onSessionStart({ scope: { agentKey: null, sessionKey: null }, workspaceDirs: [a.root] }, claudeContext())
+      const claude = engine().onSessionStart({ scope: { agentKey: null, sessionKey: null }, workspaceDirs: [a.root] }, claudeContext({ platform: "linux" }))
       expect(claude).not.toContain("is not a command")
     })
 
@@ -1639,7 +1639,7 @@ describe("FileSessionStore resilience", () => {
     })
     expect(agyScope({ conversationId: 99 as unknown as string })).toEqual({ agentKey: null, sessionKey: null })
 
-    const claude = new ClaudeAdapter({ stateDir: dir })
+    const claude = new ClaudeAdapter({ stateDir: dir, platform: "linux" })
     expect(
       claude.handle("post-read", {
         session_id: 42 as unknown as string,
