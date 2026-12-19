@@ -269,7 +269,7 @@ describe("expansion and output parsing", () => {
     expect(rel(expandGlob("src/[!a].ts", dir))).toEqual(["src/b.ts"])
     expect(rel(expandGlob("*/sub/*.ts", dir))).toEqual(["src/sub/d.ts"])
     expect(rel(expandGlob("src/.*.ts", dir))).toEqual(["src/.hidden.ts"])
-    expect(rel(expandGlob(join(dir, "src/*.js"), "/"))).toEqual(["src/c.js"])
+    expect(rel(expandGlob(join(dir, "src/*.js").replaceAll("\\", "/"), "/"))).toEqual(["src/c.js"])
     // As bash without nullglob: the word itself, which the caller keeps only if it names a file.
     expect(expandGlob("src/*.py", dir)).toEqual([join(dir, "src/*.py")])
     expect(expandGlob("nope/*/x.ts", dir)).toEqual([join(dir, "nope/*/x.ts")])
