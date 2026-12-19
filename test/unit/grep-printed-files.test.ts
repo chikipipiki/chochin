@@ -26,9 +26,7 @@ function modules(): RepoFixture {
     r.write(`src/${m}/index.ts`, m === "auth" ? "export function useAuth() {}\n" : `export const ${m} = 1\n`)
     r.write(`docs/chochin/adr/rec-${m}.md`, record({ title: `Rec ${m}`, scope: [`src/${m}/**`] }))
   }
-  r.commit()
-  pastClockSlack()
-  return r
+  return r.commit()
 }
 
 function stateDir(): string {

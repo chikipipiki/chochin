@@ -86,18 +86,20 @@ export interface RepoFixture {
  * Waits past the shell-change check's clock slack (20 ms), so files a test wrote just before a pre-shell hook count as
  * written before the command; a real hook process takes longer than that to start.
  */
-export function pastClockSlack(): void {
-  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 30)
+export function pastClockSlack(ms = 30): void {
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms)
 }
 
 export function makeRepo(): RepoFixture {
   const root = realpathSync.native(mkdtempSync(join(tmpdir(), "chochin-")))
+  let lastWrite = 0
   const repo: RepoFixture = {
     root,
     git: (...args: string[]) => execFileSync("git", args, { cwd: root, env: GIT_ENV, encoding: "utf8" }),
     write(path: string, content: string | Buffer) {
       mkdirSync(dirname(join(root, path)), { recursive: true })
       writeFileSync(join(root, path), content)
+      lastWrite = Date.now()
       return repo
     },
     read: (path: string) => readFileSync(join(root, path), "utf8"),
@@ -105,6 +107,9 @@ export function makeRepo(): RepoFixture {
     commit(message = "c") {
       repo.git("add", "-A")
       repo.git("-c", "commit.gpgsign=false", "commit", "-q", "--allow-empty", "-m", message)
+      // WHY: a committed setup is history, so a pre-shell hook right after it must not see these files as changed.
+      const left = lastWrite + 30 - Date.now()
+      if (left > 0) pastClockSlack(left)
       return repo
     },
     cli(...argv: string[]) {
