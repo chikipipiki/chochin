@@ -9,7 +9,7 @@ import { afterEach, describe, expect, it } from "vitest"
 import { AgyAdapter, agyShellOutput } from "../../src/hooks/adapters/agy.ts"
 import { ClaudeAdapter } from "../../src/hooks/adapters/claude.ts"
 import { parseShellCommand } from "../../src/hooks/shell.ts"
-import { BUNDLE_PATH, makeRepo, record, type RepoFixture } from "../fixture.ts"
+import { BUNDLE_PATH, makeRepo, pastClockSlack, record, type RepoFixture } from "../fixture.ts"
 
 const cleanups: Array<() => void> = []
 afterEach(() => {
@@ -26,7 +26,9 @@ function modules(): RepoFixture {
     r.write(`src/${m}/index.ts`, m === "auth" ? "export function useAuth() {}\n" : `export const ${m} = 1\n`)
     r.write(`docs/chochin/adr/rec-${m}.md`, record({ title: `Rec ${m}`, scope: [`src/${m}/**`] }))
   }
-  return r.commit()
+  r.commit()
+  pastClockSlack()
+  return r
 }
 
 function stateDir(): string {
@@ -219,6 +221,7 @@ describe("agy: run_command's `result` is the command's output", () => {
   it("bare `git diff` briefs the files its patch names", () => {
     const r = modules()
     r.write("src/cart/index.ts", "export const cart = 2\n")
+    pastClockSlack()
     const result = `Command exited with code 0.\n\nCommand output:\n${run(r, "git diff")}`
     expect(briefed(agyRun(r, "git diff", result))).toEqual(["cart"])
   })

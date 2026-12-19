@@ -53,7 +53,7 @@ class Session {
   }
 
   private run(event: "pre-edit" | "pre-shell" | "post-read" | "stop", input: ClaudeHookInput): ClaudeOut {
-    const raw = new ClaudeAdapter({ stateDir: this.dir }).handle(event, input)
+    const raw = new ClaudeAdapter({ stateDir: this.dir, platform: "linux" }).handle(event, input)
     return raw ? (JSON.parse(raw) as ClaudeOut) : {}
   }
 
@@ -67,7 +67,7 @@ class Session {
 
   preShell(command: string, id: string | null = "tu-1"): string {
     pastClockSlack()
-    return new ClaudeAdapter({ stateDir: this.dir }).handle("pre-shell", {
+    return new ClaudeAdapter({ stateDir: this.dir, platform: "linux" }).handle("pre-shell", {
       ...this.base(),
       tool_name: "Bash",
       tool_use_id: id ?? undefined,
@@ -567,7 +567,7 @@ describe("first-write reminder names each record once per agent", () => {
     s.read("src/f0.ts")
     expect(s.edit("src/f0.ts").hookSpecificOutput?.additionalContext).toContain("a (Decision A)")
     expect(s.edit("src/f1.ts")).toEqual({})
-    new ClaudeAdapter({ stateDir: s.dir }).handle("session-start", { session_id: s.session, cwd: r.root, source: "compact" })
+    new ClaudeAdapter({ stateDir: s.dir, platform: "linux" }).handle("session-start", { session_id: s.session, cwd: r.root, source: "compact" })
     s.read("src/f2.ts")
     expect(s.edit("src/f2.ts").hookSpecificOutput?.additionalContext).toBe("Writing src/f2.ts: records in force: a (Decision A).")
     expect(s.edit("src/f3.ts")).toEqual({})

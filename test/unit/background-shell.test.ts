@@ -42,7 +42,7 @@ class Session {
 
   private run(event: "pre-shell" | "post-read" | "pre-edit" | "stop", input: ClaudeHookInput): Out {
     if (event === "pre-shell") pastClockSlack()
-    const raw = new ClaudeAdapter({ stateDir: this.dir }).handle(event, input)
+    const raw = new ClaudeAdapter({ stateDir: this.dir, platform: "linux" }).handle(event, input)
     return raw ? (JSON.parse(raw) as Out) : {}
   }
 
@@ -131,9 +131,9 @@ describe("background shell commands are checked at Stop (G3)", () => {
     const s = new Session(r)
     const call = { session_id: "s1", cwd: r.root, tool_name: "Bash", tool_use_id: "tu-1", tool_input: { command: "gen" } }
     pastClockSlack()
-    new ClaudeAdapter({ stateDir: s.dir }).handle("pre-shell", call)
+    new ClaudeAdapter({ stateDir: s.dir, platform: "linux" }).handle("pre-shell", call)
     r.write("src/a.ts", "x\n")
-    const raw = new ClaudeAdapter({ stateDir: s.dir }).handle("post-failure", {
+    const raw = new ClaudeAdapter({ stateDir: s.dir, platform: "linux" }).handle("post-failure", {
       ...call,
       tool_response: { backgroundTaskId: "bX", timedOutAfterMs: 120000 },
     })

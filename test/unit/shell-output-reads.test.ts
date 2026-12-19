@@ -253,7 +253,7 @@ describe("expansion and output parsing", () => {
   mkdirSync(join(dir, "src/sub"), { recursive: true })
   for (const f of ["src/a.ts", "src/b.ts", "src/c.js", "src/.hidden.ts", "src/sub/d.ts"]) writeFileSync(join(dir, f), "x\n")
   afterAll(() => rmSync(dir, { recursive: true, force: true }))
-  const rel = (paths: string[]): string[] => paths.map((p) => p.slice(dir.length + 1))
+  const rel = (paths: string[]): string[] => paths.map((p) => p.slice(dir.length + 1).replaceAll("\\", "/"))
 
   it("expands brace lists, nested and repeated, but not sequences", () => {
     expect(expandBraces("src/{a,b}.ts")).toEqual(["src/a.ts", "src/b.ts"])

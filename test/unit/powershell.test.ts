@@ -25,7 +25,7 @@ function stateDir(): string {
 describe("parsePowerShellCommand (G4)", () => {
   const r0 = (): RepoFixture => repo().write("src/b.ts", "b\n").write("out.txt", "o\n")
   const reads = (r: RepoFixture, command: string): string[] =>
-    parsePowerShellCommand(command, r.root).files.map((f) => f.slice(r.root.length + 1))
+    parsePowerShellCommand(command, r.root).files.map((f) => f.slice(r.root.length + 1).replaceAll("\\", "/"))
 
   it("counts Get-Content and its aliases", () => {
     const r = r0()
