@@ -37,6 +37,8 @@ function ruleTitle(body: string, fm: Record<string, unknown>): string {
 export interface RuleMatchOptions {
   shown?: ReadonlySet<string>
   nativeRuleDirs?: readonly string[]
+  /** The files the harness loaded `nativeRuleDirs` for; left out, all of them. A native rule matching none is told. */
+  nativeFor?: readonly string[]
   /**
    * The files were seen in part (a shell read, a content search): each rule is told compact, as its path and title,
    * under its own key, so a later direct read still tells the full text once.
@@ -179,6 +181,20 @@ function ruleRealpathKey(rule: ScopedRule): string {
   return seen(rule.root, `rulepath:${rule.realPath}`)
 }
 
+/**
+ * State keys marking that the harness loaded a rule itself (by body hash and by realpath). They stay through a
+ * compaction, after which Claude Code restores the rules it had loaded (`isNativeRuleKey`).
+ */
+function nativeKeys(rule: ScopedRule): [string, string] {
+  return [seen(rule.root, `rulenative:${rule.bodyHash}`), seen(rule.root, `rulenativepath:${rule.realPath}`)]
+}
+
+/** Whether `key` marks a rule the harness loaded itself. */
+export function isNativeRuleKey(key: string): boolean {
+  const k = key.slice(key.indexOf("\0") + 1)
+  return k.startsWith("rulenative:") || k.startsWith("rulenativepath:")
+}
+
 /** State key of a rule's compact line (path and title): marked by either form, so neither repeats the other. */
 function ruleBriefKey(rule: ScopedRule): string {
   return seen(rule.root, `rulebrief:${rule.bodyHash}`)
@@ -193,8 +209,8 @@ function matchesRel(rule: ScopedRule, root: string, rel: string): boolean {
 
 /**
  * Two-pass scoped rule matcher:
- * - Pass 1 (`nativeRuleDirs`): collects body-hash & realpath keys for rules loaded natively by the harness.
- * - Pass 2 (all other dirs): returns unseen matching rules as `PendingItem`s owned by `RULES_SOURCE_ID`.
+ * - Pass 1 (`nativeRuleDirs`, for the `nativeFor` files): collects the native keys of rules the harness loaded itself.
+ * - Pass 2 (every other matching rule): returns unseen ones as `PendingItem`s owned by `RULES_SOURCE_ID`.
  */
 export function matchScopedRules(
   root: string,
@@ -204,31 +220,30 @@ export function matchScopedRules(
   if (rels.length === 0) return { items: [], silentShownKeys: [] }
   const seenSet = new Set(opts.shown ?? [])
   const nativeDirs = new Set(opts.nativeRuleDirs ?? [])
+  const nativeFor = opts.nativeFor ?? rels
   const matching = loadScopedRules(root).filter((rule) => rels.some((rel) => matchesRel(rule, root, rel)))
+  const native = (rule: ScopedRule): boolean =>
+    nativeDirs.has(rule.dir) && nativeFor.some((rel) => matchesRel(rule, root, rel))
 
   const silentShownKeys: string[] = []
   for (const rule of matching) {
-    if (!nativeDirs.has(rule.dir)) continue
-    const bk = ruleKey(rule)
-    const pk = ruleRealpathKey(rule)
-    if (!seenSet.has(bk)) {
-      seenSet.add(bk)
-      silentShownKeys.push(bk)
-    }
-    if (!seenSet.has(pk)) {
-      seenSet.add(pk)
-      silentShownKeys.push(pk)
+    if (!native(rule)) continue
+    for (const key of nativeKeys(rule)) {
+      if (seenSet.has(key)) continue
+      seenSet.add(key)
+      silentShownKeys.push(key)
     }
   }
 
   const items: PendingItem[] = []
   for (const rule of matching) {
-    if (nativeDirs.has(rule.dir)) continue
+    if (native(rule)) continue
     const bk = ruleKey(rule)
     const pk = ruleRealpathKey(rule)
     const ck = ruleBriefKey(rule)
-    // A rule already told in full is not told again in either form; one told compact is told compact once.
-    if (seenSet.has(bk) || seenSet.has(pk)) continue
+    // A rule already told in full, or loaded by the harness, is not told again in either form; one told compact is
+    // told compact once.
+    if ([bk, pk, ...nativeKeys(rule)].some((k) => seenSet.has(k))) continue
     if (opts.brief) {
       if (seenSet.has(ck)) continue
       seenSet.add(ck)

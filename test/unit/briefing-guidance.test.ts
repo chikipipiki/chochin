@@ -133,7 +133,7 @@ describe("guidance told once per agent", () => {
 
     const b = new Agent(repo())
     const out = b.shell("sed -i '' s/b/x/ src/b.ts", () => b.r.write("src/b.ts", "x\n"))
-    expect(out.reason).toContain("src/b.ts changed while your shell command ran")
+    expect(out.reason).toContain("apply to src/b.ts, which changed while your shell command ran")
     expect(out.reason).toContain(ACCEPTED)
     expect(out.reason).toContain("If your command did not change a file (another session or tool in this worktree did), say so in one line and carry on; otherwise check your change against these records.")
     expect(b.read("src/a.ts")).not.toContain(ACCEPTED)
@@ -157,7 +157,7 @@ describe("guidance told once per output, across sources (review 4, item 4)", () 
     const a = new Agent(repo())
     const out = a.shell(command, () => a.r.write("src/a.ts", "x\n"))
     const all = `${out.reason ?? ""}\n${out.hookSpecificOutput?.additionalContext ?? ""}`
-    expect(out.reason).toContain("src/a.ts changed while your shell command ran")
+    expect(out.reason).toContain("apply to src/a.ts, which changed while your shell command ran")
     expect(out.hookSpecificOutput?.additionalContext).toContain("rb  [accepted]  Rec B")
     expect(count(all)).toBe(1)
   })
@@ -204,6 +204,8 @@ describe("renderBriefing passes guidance told by one source on to the next", () 
     skillName: "s",
     delivery: "inline",
     nativeRuleDirs: [],
+    nativeRulesOnShellView: false,
+    searchNamesOnly: false,
     budget: 9000,
   }
 

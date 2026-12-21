@@ -40,6 +40,30 @@ export function git(args: string[], cwd: string): string {
   }
 }
 
+/**
+ * Of `rels` (repo-relative), those git ignores in `root`: one `git check-ignore --stdin` call. A tracked file is never
+ * ignored. Throws when git fails.
+ */
+export function ignoredPaths(root: string, rels: readonly string[]): Set<string> {
+  if (rels.length === 0) return new Set()
+  try {
+    const out = execFileSync("git", [...SAFE_CONFIG, "check-ignore", "-z", "--stdin"], {
+      cwd: root,
+      encoding: "utf8",
+      input: `${rels.join("\0")}\0`,
+      maxBuffer: 64 * 1024 * 1024,
+      stdio: ["pipe", "pipe", "pipe"],
+    })
+    return new Set(splitNul(out))
+  } catch (e: unknown) {
+    // Exit 1: none of them is ignored.
+    if (getErrorField(e, "status") === 1) return new Set()
+    const rawStderr = getErrorField(e, "stderr")
+    const stderr = typeof rawStderr === "string" ? rawStderr.trim() : ""
+    throw new CliError(`git check-ignore failed${stderr ? `: ${stderr}` : ""}`, 1)
+  }
+}
+
 function splitNul(out: string): string[] {
   return out.split("\0").filter(Boolean)
 }

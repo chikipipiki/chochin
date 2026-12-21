@@ -187,11 +187,31 @@ describe("read briefings under the budget (H4, claude)", () => {
     expect(s.state().pending.map((p) => p.data.file)).toEqual([".agents/rules/r3.md"])
     expect(s.state().shown.some((k) => k.includes("r3.md"))).toBe(false)
 
-    // The next post-read flushes the queue, even a Bash call that reads nothing.
+    // The next post-read flushes the queue, even a Bash call that reads nothing, under a header that says when it was read.
     const second = s.bash("npm test")
+    expect(second.hookSpecificOutput?.additionalContext).toMatch(/^Rules that apply to files read earlier \(each is told once\):\n/)
     expect(second.hookSpecificOutput?.additionalContext).toContain("Rule three body.")
     expect(s.state().pending).toEqual([])
     expect(s.bash("npm test")).toEqual({})
+  })
+
+  it("tells queued records under their own header, then this read's", () => {
+    const decision = `Decide it ${"with many words ".repeat(20)}now.`
+    const r = repo()
+    for (let i = 0; i < 40; i++) {
+      r.write(`docs/chochin/adr/q${i}.md`, record({ title: `Queued ${i}`, decision, scope: ["lib/**"] }))
+    }
+    r.write("docs/chochin/adr/w.md", record({ title: "Web rule", scope: ["web/**"] }))
+    r.write("lib/q.ts", "q\n").write("web/w.ts", "w\n").commit()
+    const s = new Claude(r)
+    const first = s.read("lib/q.ts").hookSpecificOutput?.additionalContext ?? ""
+    expect(first.startsWith("Records that apply to what you just read")).toBe(true)
+    // What did not fit waits in the queue; the next read tells it first, under its own header, then its own record.
+    expect(s.state().pending.length).toBeGreaterThan(0)
+    const next = s.read("web/w.ts").hookSpecificOutput?.additionalContext ?? ""
+    expect(next.startsWith("Records that apply to files read earlier")).toBe(true)
+    expect(next).toContain("\nRecords that apply to what you just read")
+    expect(next.indexOf("Queued")).toBeLessThan(next.indexOf("w  [accepted]  Web rule"))
   })
 
   it("gives queued items the budget before the call's own items", () => {
@@ -322,7 +342,7 @@ describe("the shell message under the budget (H4)", () => {
 
     const out = s.shell("sed -i '' s/a/b/ src/service.cs", () => r.write("src/service.cs", "changed\n"))
     expect(out.decision).toBe("block")
-    expect(out.reason).toContain("src/service.cs changed while your shell command ran")
+    expect(out.reason).toContain("apply to src/service.cs, which changed while your shell command ran")
     expect(out.reason).toContain("b  [accepted]  Decision B")
     expect(out.hookSpecificOutput?.additionalContext).toContain("Rule two body.")
     expect(carried(out)).toBeLessThanOrEqual(CLAUDE_BUDGET)
@@ -350,7 +370,8 @@ describe("the first-write reminder flushes the queue on inline harnesses", () =>
 
     const text = s.edit("src/service.cs").hookSpecificOutput?.additionalContext ?? ""
     expect(text.length).toBeLessThanOrEqual(CLAUDE_BUDGET)
-    expect(text.startsWith("Records that apply to what you just read")).toBe(true)
+    // The queued records were read earlier, not by the edit: their header says so.
+    expect(text.startsWith("Records that apply to files read earlier")).toBe(true)
     expect(text.trimEnd().endsWith("Writing src/service.cs: records in force: rs (Service rule).")).toBe(true)
     expect(s.state().pending.length).toBeLessThan(queued)
   })

@@ -359,16 +359,73 @@ describe("post-read hook (claude)", () => {
         .write(".claude/rules/area/web.md", '---\npaths: ["web/**"]\n---\n\n# Web rule\n')
         .write(".claude/rules/global.md", "# Global rule\n")
 
-    it("adds the rules a Bash read's files match, compact (path and title), each once, and again after a compaction", () => {
-      const r = withRules(repo())
+    it("adds the rules a Bash read of several files matches, compact (path and title), each once, and again after a compaction", () => {
+      const r = withRules(repo()).write("src/other.cs", "x\n")
       const dir = stateDir()
-      expect(claudePostRead(bash(r, "cat src/service.cs"), { stateDir: dir }).split("\n")).toEqual([
+      expect(claudePostRead(bash(r, "cat src/service.cs src/other.cs"), { stateDir: dir }).split("\n")).toEqual([
         "Rules that apply to what you just read (each is told once):",
         "--- .claude/rules/area/src.md: Src rule (read this rule file before changing what it covers)",
       ])
-      expect(claudePostRead(bash(r, "cat src/service.cs"), { stateDir: dir })).toBe("")
+      expect(claudePostRead(bash(r, "cat src/service.cs src/other.cs"), { stateDir: dir })).toBe("")
       new ClaudeAdapter({ stateDir: dir, platform: "linux" }).handle("session-start", { session_id: "s1", cwd: r.root, source: "compact" })
-      expect(claudePostRead(bash(r, "cat src/service.cs"), { stateDir: dir })).toContain("src.md: Src rule")
+      expect(claudePostRead(bash(r, "cat src/service.cs src/other.cs"), { stateDir: dir })).toContain("src.md: Src rule")
+    })
+
+    it.each(["cat src/service.cs", "head -n 20 src/service.cs", "sed -n '1,20p' src/service.cs", "cat src/a.cs; sed -n 2p src/service.cs"])(
+      "leaves the rules to Claude Code on a one-file view, which it loads them for, and keeps them after a compaction: %s",
+      (command) => {
+        const r = withRules(repo()).write("src/other.cs", "x\n").write("src/a.cs", "a\n")
+        const dir = stateDir()
+        expect(claudePostRead(bash(r, command), { stateDir: dir })).toBe("")
+        new ClaudeAdapter({ stateDir: dir, platform: "linux" }).handle("session-start", { session_id: "s1", cwd: r.root, source: "compact" })
+        // Chochin keeps a view's rules marked through a compaction, though Claude Code re-attaches only those for the files the compaction names.
+        expect(claudePostRead(bash(r, "cat src/service.cs src/other.cs"), { stateDir: dir })).toBe("")
+      },
+    )
+
+    it.each([
+      "cat src/service.cs | head",
+      "sed -i.bak -n 1p src/service.cs",
+      "sed 1p src/service.cs",
+      "tail -n 5 src/service.cs",
+      "grep -n Delete src/service.cs",
+      "head -50 src/service.cs 2>/dev/null",
+      "cat src/service.cs > /tmp/x.cs",
+      "sed -n '1,20p' src/service.cs 2>&1",
+      "sed -n '/foo/,/bar/p' src/service.cs",
+      "sed -n '/Delete/p' src/service.cs",
+    ])(
+      "tells them compact after a view Claude Code may not count as a read of one file: %s",
+      (command) => {
+        const r = withRules(repo())
+        expect(claudePostRead(bash(r, command), { stateDir: stateDir() })).toContain("src.md: Src rule")
+      },
+    )
+
+    it("still tells a rule a one-file view's file does not match, from another file of the same command", () => {
+      const r = withRules(repo()).write("web/x.ts", "x\n").write("web/y.ts", "y\n")
+      const out = claudePostRead(bash(r, "cat src/service.cs; cat web/x.ts web/y.ts"), { stateDir: stateDir() })
+      expect(out).toContain("web.md: Web rule")
+      expect(out).not.toContain("src.md: Src rule")
+    })
+
+    it("agy loads no rule itself: a one-file view's rules are queued for its next turn", () => {
+      const r = withRules(repo()).write(".agents/rules/src.md", '---\ntrigger: glob\nglobs: "src/**"\n---\n\n# Agents src rule\n')
+      const dir = stateDir()
+      const opts: AgyAdapterOptions = { stateDir: dir, bundle: BUNDLE_PATH, platform: "darwin" }
+      handleAgy(
+        "post-read",
+        {
+          conversationId: "conv-view",
+          workspacePaths: [r.root],
+          cwd: r.root,
+          toolCall: { name: "run_command", args: { CommandLine: "cat src/service.cs" } },
+        },
+        opts,
+      )
+      const text = injectedText(handleAgy("pre-invocation", { conversationId: "conv-view" }, opts)) ?? ""
+      expect(text).toContain("src.md: Src rule")
+      expect(text).toContain("src.md: Agents src rule")
     })
 
     it("only marks them after a Read, which Claude Code answers with them itself", () => {
@@ -381,8 +438,9 @@ describe("post-read hook (claude)", () => {
     it("comes after the ADR briefing, from the read file's repo", () => {
       const r = withRules(repo()).write("docs/chochin/adr/a.md", record())
       const other = repo().write(".claude/rules/other.md", '---\npaths: ["src/**"]\n---\n\n# Other rule\n')
+      r.write("src/other.cs", "x\n")
       const out = claudePostRead(
-        { ...bash(r, `cd ${r.root} && cat src/service.cs`), cwd: other.root },
+        { ...bash(r, `cd ${r.root} && cat src/service.cs src/other.cs`), cwd: other.root },
         { stateDir: stateDir() },
       )
       expect(out.indexOf("a  [accepted]")).toBeLessThan(out.indexOf("src.md: Src rule"))
@@ -900,6 +958,8 @@ describe("Antigravity (agy) adapter & deferred delivery", () => {
 
       const firstFlush = handleAgy("pre-invocation", { conversationId: conv }, opts)
       const text = injectedText(firstFlush)
+      // agy's queue is how every read is told, at the next turn: it keeps the plain header.
+      expect(text?.startsWith("Records that apply to what you just read")).toBe(true)
       expect(text).toContain("a  [accepted]")
       expect(text).toContain("docs/chochin/adr/a.md")
       expect(text).toContain("b  [accepted]")
@@ -1010,7 +1070,7 @@ describe("Antigravity (agy) adapter & deferred delivery", () => {
   })
 
   describe("compaction reset", () => {
-    it("resets both shown and pending, while preserving flagged comments and edited roots", () => {
+    it("resets shown, while keeping the queue (never shown), flagged comments and edited roots", () => {
       const r = repo()
         .write("docs/chochin/adr/a.md", record({ scope: ["src/service.cs"] }))
         .write("docs/chochin/adr/b.md", record({ scope: ["src/b.ts"] }))
@@ -1092,10 +1152,12 @@ describe("Antigravity (agy) adapter & deferred delivery", () => {
 
       const afterCompact = store.read(conv)
       expect(afterCompact.shown).toEqual([])
-      expect(afterCompact.pending).toEqual([])
+      expect(afterCompact.pending).toEqual(beforeCompact.pending)
       expect(afterCompact.flagged).toEqual(beforeCompact.flagged)
       expect(afterCompact.roots).toEqual(beforeCompact.roots)
 
+      // What was queued was never shown, so the compaction took nothing of it: the next turn tells it.
+      expect(injectedText(handleAgy("pre-invocation", { conversationId: conv }, opts))).toContain("c  [accepted]")
       expect(handleAgy("pre-invocation", { conversationId: conv }, opts)).toBe("{}")
 
       const afterEdit = JSON.parse(
@@ -1315,8 +1377,9 @@ describe("generalized rules.ts & two-pass mirror dedupe", () => {
     expect(claudePostRead(read(r, "src/service.cs"), { stateDir: claudeDir })).toBe("")
     expect(claudePostRead(bash(r, "cat src/service.cs"), { stateDir: claudeDir })).toBe("")
 
-    const bashOut = claudePostRead(bash(r, "cat src/service.cs"), { stateDir: stateDir() })
-    // A shell read tells the rule compact: one path and title for the two mirrors.
+    r.write("src/other.cs", "x\n")
+    const bashOut = claudePostRead(bash(r, "cat src/service.cs src/other.cs"), { stateDir: stateDir() })
+    // A shell read of several files tells the rule compact: one path and title for the two mirrors.
     expect(bashOut.match(/rules\/foo\.md: Shared Rule/g)).toHaveLength(1)
     expect(bashOut).not.toContain("Never bypass the boundary.")
 

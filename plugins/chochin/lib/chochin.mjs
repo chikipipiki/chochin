@@ -9343,6 +9343,24 @@ function git(args, cwd) {
     throw new CliError(`git ${args.join(" ")} failed${stderr ? `: ${stderr}` : ""}`, 1);
   }
 }
+function ignoredPaths(root, rels) {
+  if (rels.length === 0) return /* @__PURE__ */ new Set();
+  try {
+    const out = execFileSync("git", [...SAFE_CONFIG, "check-ignore", "-z", "--stdin"], {
+      cwd: root,
+      encoding: "utf8",
+      input: `${rels.join("\0")}\0`,
+      maxBuffer: 64 * 1024 * 1024,
+      stdio: ["pipe", "pipe", "pipe"]
+    });
+    return new Set(splitNul(out));
+  } catch (e) {
+    if (getErrorField(e, "status") === 1) return /* @__PURE__ */ new Set();
+    const rawStderr = getErrorField(e, "stderr");
+    const stderr = typeof rawStderr === "string" ? rawStderr.trim() : "";
+    throw new CliError(`git check-ignore failed${stderr ? `: ${stderr}` : ""}`, 1);
+  }
+}
 function splitNul(out) {
   return out.split("\0").filter(Boolean);
 }
@@ -9487,7 +9505,8 @@ var COMMENT_DEFAULTS = {
   exempt: []
 };
 var BRIEFING_DEFAULTS = {
-  broadFiles: 150
+  broadFiles: 150,
+  massChange: 30
 };
 var DEFAULTS = {
   records: DEFAULT_RECORDS,
@@ -9573,7 +9592,7 @@ function readComments(value, errors) {
   }
   return { comments, ruleErrorIndex };
 }
-var BRIEFING_KEYS = ["broad-files"];
+var BRIEFING_KEYS = ["broad-files", "mass-change"];
 function readBriefing(value, errors) {
   const briefing = { ...BRIEFING_DEFAULTS };
   if (value === null) return briefing;
@@ -9585,6 +9604,9 @@ function readBriefing(value, errors) {
     if (key === "broad-files") {
       if (isInt(v, 0)) briefing.broadFiles = v;
       else errors.push(`briefing.${key} must be a whole number of at least 0`);
+    } else if (key === "mass-change") {
+      if (isInt(v, 1)) briefing.massChange = v;
+      else errors.push(`briefing.${key} must be a whole number of at least 1`);
     } else {
       errors.push(`unknown setting briefing.${key}; expected one of: ${BRIEFING_KEYS.join(", ")}`);
     }
@@ -10937,10 +10959,11 @@ function flush(state, sources, ctx, budget = new Budget(ctx.budget), reserve = 0
     state.pending = [];
     return null;
   }
+  const earlier = ctx.delivery === "inline";
   const fitted = fitItems(
     queue,
     sources,
-    (items) => renderBriefing(items, sources, ctx, { shown }),
+    (items) => renderBriefing(items, sources, ctx, { shown, ...earlier ? { earlier } : {} }),
     budget.remaining - reserve,
     budget.total
   );
@@ -11391,11 +11414,10 @@ var FileSessionStore = class {
       releaseLock(lockDir);
     }
   }
-  clearAgent(agentKey) {
+  clearAgent(agentKey, keep) {
     if (!agentKey) return;
     this.update(agentKey, (state) => {
-      state.shown = [];
-      state.pending = [];
+      state.shown = keep ? state.shown.filter(keep) : [];
     });
   }
 };
@@ -11734,6 +11756,7 @@ function tokenizeShell(command) {
   let tokens = [];
   let redirectOutIndices = /* @__PURE__ */ new Set();
   let quotedIndices = /* @__PURE__ */ new Set();
+  let redirectsOut = false;
   let current = "";
   let hasToken = false;
   let tokenQuoted = false;
@@ -11767,11 +11790,12 @@ function tokenizeShell(command) {
     flushToken();
     nextIsRedirectOut = false;
     if (tokens.length > 0) {
-      nodes.push({ type: "segment", tokens, redirectOutIndices, quotedIndices, pipedOut });
+      nodes.push({ type: "segment", tokens, redirectOutIndices, quotedIndices, pipedOut, redirectsOut });
       tokens = [];
       redirectOutIndices = /* @__PURE__ */ new Set();
       quotedIndices = /* @__PURE__ */ new Set();
     }
+    redirectsOut = false;
   };
   const consumeHeredocs = (pos) => {
     let idx = pos;
@@ -11856,6 +11880,7 @@ function tokenizeShell(command) {
       if (next === ">") {
         flushToken();
         nextIsRedirectOut = true;
+        redirectsOut = true;
         i++;
         if (command[i + 1] === ">") i++;
         continue;
@@ -11881,6 +11906,7 @@ function tokenizeShell(command) {
         flushToken();
       }
       if (ch === ">") {
+        redirectsOut = true;
         if (next === ">" || next === "&") {
           i++;
           if (next === "&") {
@@ -12195,10 +12221,43 @@ function showsContent(tokens, start) {
   return false;
 }
 var WHOLE_COMMANDS = /* @__PURE__ */ new Set(["cat", "bat", "less", "more"]);
+var VIEW_COMMANDS = /* @__PURE__ */ new Set(["cat", "head", "sed"]);
 var MAX_EXPANSIONS = 200;
 var MAX_OUTPUT_LINES = 2e4;
 var MAX_OUTPUT_FILES = 50;
 var GLOB_CHARS2 = /[*?[]/;
+var SHELL_ERROR_LINE = /^(?:\(eval\)|-?(?:ba|z|da|k)?sh):.*?(?:no matches found|command not found|no such file or directory|syntax error|parse error)/i;
+var FILE_ERROR_LINE = /^[^\s:]+: .*?: (?:no such file or directory|permission denied|is a directory|not a directory)/i;
+function outputLines(output) {
+  return output.split(/\r?\n/, MAX_OUTPUT_LINES).filter((line) => line.trim().length > 0);
+}
+function onlyShellErrors(output) {
+  const lines = outputLines(output);
+  return lines.length > 0 && lines.every((line) => SHELL_ERROR_LINE.test(line));
+}
+function printedOutput(output) {
+  return outputLines(output).some((line) => !SHELL_ERROR_LINE.test(line) && !FILE_ERROR_LINE.test(line));
+}
+function sedPrintsOnly(tokens, start) {
+  const opts = tokens.slice(start + 1).filter((t) => t.startsWith("-"));
+  const quiet = opts.some((t) => t === "--quiet" || t === "--silent" || /^-[a-zA-Z]*n[a-zA-Z]*$/.test(t));
+  const inPlace = opts.some((t) => t.startsWith("--in-place") || /^-[a-zA-Z]*i/.test(t));
+  return quiet && !inPlace;
+}
+var SED_LINE_RANGE = /^\s*\d+\s*(?:,\s*(?:\d+|\$)\s*)?p\s*$/;
+function sedPrintsLineRange(tokens, start) {
+  const scripts = [];
+  let operandScript = null;
+  for (let i = start + 1; i < tokens.length; i++) {
+    const t = tokens[i];
+    if (t === "-f" || t.startsWith("--file") || /^-[a-zA-Z]*f/.test(t)) return false;
+    if (t === "--expression" || /^-[a-zA-Z]*e$/.test(t)) scripts.push(tokens[++i] ?? "");
+    else if (t.startsWith("--expression=")) scripts.push(t.slice("--expression=".length));
+    else if (!t.startsWith("-") && operandScript === null) operandScript = t;
+  }
+  if (scripts.length === 0 && operandScript !== null) scripts.push(operandScript);
+  return scripts.length > 0 && scripts.every((s) => SED_LINE_RANGE.test(s));
+}
 function batRange(tokens, start) {
   return tokens.slice(start + 1).some((t) => t === "-r" || /^-r\d/.test(t) || t.split("=")[0] === "--line-range");
 }
@@ -12366,7 +12425,13 @@ function parseShellCommand(command, cwd, opts = {}) {
   const files = [];
   const seenFiles = /* @__PURE__ */ new Set();
   const wholeFiles = /* @__PURE__ */ new Set();
+  const searched = /* @__PURE__ */ new Set();
+  const shownOtherwise = /* @__PURE__ */ new Set();
+  const viewedWhole = /* @__PURE__ */ new Set();
   const slugsByRoot = /* @__PURE__ */ new Map();
+  if (opts.stdout !== void 0 && onlyShellErrors(opts.stdout)) {
+    return { files, wholeFiles, searchFiles: searched, viewedWhole, knownSlugsByRoot: /* @__PURE__ */ new Map() };
+  }
   const addFile = (abs) => {
     if (seenFiles.has(abs)) return;
     seenFiles.add(abs);
@@ -12481,27 +12546,39 @@ function parseShellCommand(command, cwd, opts = {}) {
     }
     const out = opts.stdout;
     if (kind === "lines" && out !== void 0) {
-      const printed = out.trim().length > 0;
+      const printed = printedOutput(out);
       const pathless = !sawDir && operands.length > 1 && grepOmitsPaths(tokens, gitSub === null ? start : argFrom - 1, grepKind(word, gitSub));
+      const addSearched = (abs) => {
+        addFile(abs);
+        searched.add(abs);
+      };
       if (!sawDir && operands.length === 1 || pathless) {
-        if (printed) operands.forEach(addFile);
+        if (printed) operands.forEach(addSearched);
       } else {
         const only = sawDir || operands.length === 0 ? void 0 : new Set(operands);
-        contentLineFiles(out, argBase === null ? [] : [argBase], [], only).forEach(addFile);
+        contentLineFiles(out, argBase === null ? [] : [argBase], [], only).forEach(addSearched);
       }
       continue;
     }
+    const viewed = operands.length === 1 && !sawDir && !node.pipedOut && !node.redirectsOut && VIEW_COMMANDS.has(word) && (word !== "sed" || sedPrintsOnly(tokens, start) && sedPrintsLineRange(tokens, start));
     for (const abs of operands) {
       addFile(abs);
+      if (kind === "lines") searched.add(abs);
+      else shownOtherwise.add(abs);
       if (whole) wholeFiles.add(abs);
+      if (viewed) viewedWhole.add(abs);
     }
     if (kind === "patch" && out && argBase !== null && (operands.length === 0 || sawDir)) {
-      diffHeaderFiles(out, gitTop(argBase) ?? argBase, argBase).forEach(addFile);
+      for (const abs of diffHeaderFiles(out, gitTop(argBase) ?? argBase, argBase)) {
+        addFile(abs);
+        shownOtherwise.add(abs);
+      }
     }
   }
   const knownSlugsByRoot = /* @__PURE__ */ new Map();
   for (const [root, set] of slugsByRoot) knownSlugsByRoot.set(root, [...set]);
-  return { files, wholeFiles, knownSlugsByRoot };
+  const searchFiles = new Set([...searched].filter((abs) => !shownOtherwise.has(abs)));
+  return { files, wholeFiles, searchFiles, viewedWhole, knownSlugsByRoot };
 }
 
 // src/hooks/powershell.ts
@@ -12629,7 +12706,7 @@ function parsePowerShellCommand(command, cwd, opts = {}) {
   }
   const knownSlugsByRoot = /* @__PURE__ */ new Map();
   for (const [root, set] of slugsByRoot) knownSlugsByRoot.set(root, [...set]);
-  return { files, wholeFiles, knownSlugsByRoot };
+  return { files, wholeFiles, searchFiles: /* @__PURE__ */ new Set(), viewedWhole: /* @__PURE__ */ new Set(), knownSlugsByRoot };
 }
 
 // src/hooks/snapshot.ts
@@ -12849,10 +12926,22 @@ var GUIDANCE_KEYS = {
   accepted: seen("", "guidance:accepted"),
   undecided: seen("", "guidance:undecided")
 };
+function listedKey(root, slug) {
+  return seen(root, `listed:${slug}`);
+}
 function staleKey(root, marker) {
   return seen(root, `stale:${marker.file}:${marker.slug}`);
 }
 var isMarkerMatch = (a) => a.reasons.some((r) => r.startsWith("marker "));
+function scopeMatchers(scope) {
+  return scope.flatMap((g) => {
+    try {
+      return [(0, import_picomatch5.default)(g, { dot: true })];
+    } catch {
+      return [];
+    }
+  });
+}
 function headText(root, rel) {
   let fd = null;
   try {
@@ -12888,7 +12977,7 @@ function specificFirst(root, applicable, mode, files) {
     broadFiles = readConfig(root).config.briefing.broadFiles;
   } catch {
   }
-  const broad = ordered.filter((a) => tier(a) === 2 && breadth(a) > broadFiles);
+  const broad = ordered.filter((a) => tier(a) >= 1 && breadth(a) > broadFiles);
   if (broad.length === 0) return ordered;
   let vocab = null;
   try {
@@ -12909,13 +12998,7 @@ function specificFirst(root, applicable, mode, files) {
   const dropped = /* @__PURE__ */ new Set();
   for (const a of broad) {
     const keywords = a.record.tags.flatMap((t) => vocab?.tags.get(t)?.keywords ?? []);
-    const matchers = a.record.scope.flatMap((g) => {
-      try {
-        return [(0, import_picomatch5.default)(g, { dot: true })];
-      } catch {
-        return [];
-      }
-    });
+    const matchers = scopeMatchers(a.record.scope);
     const inScope = files.filter((f) => matchers.some((m) => m(f)));
     const mentions = (f) => {
       const t = text(f);
@@ -12935,8 +13018,21 @@ var AdrBriefingSource = class {
     const { applicable, stale } = applicableTo(input.root, records, input.adrFiles, { nameFiles });
     const unseen2 = applicable.filter((a) => !input.shown.has(recordKey(input.root, a.record.slug)));
     const items = [];
-    for (const { record, reasons } of specificFirst(input.root, unseen2, input.mode, input.adrFiles)) {
+    const searchOnly = new Set(input.mode === "read" && input.ctx.searchNamesOnly ? input.searchFiles ?? [] : []);
+    const otherFiles = input.adrFiles.filter((f) => !searchOnly.has(f));
+    for (const applicable2 of specificFirst(input.root, unseen2, input.mode, input.adrFiles)) {
+      const { record, reasons } = applicable2;
       const key = recordKey(input.root, record.slug);
+      if (searchOnly.size > 0 && !isMarkerMatch(applicable2) && !otherFiles.some((f) => scopeMatchers(record.scope).some((m) => m(f)))) {
+        const listed = listedKey(input.root, record.slug);
+        if (input.shown.has(listed)) continue;
+        items.push({
+          sourceId: this.id,
+          keys: [listed],
+          data: { entry: "listed", line: `  ${record.slug}  [${record.status}]  ${record.title}`, record: key }
+        });
+        continue;
+      }
       const guidance2 = record.status === "accepted" || record.status === "undecided" ? [GUIDANCE_KEYS[record.status]] : [];
       items.push({
         sourceId: this.id,
@@ -12966,6 +13062,11 @@ var AdrBriefingSource = class {
   render(items, ctx, opts = {}) {
     const adrItems = [];
     const staleLines = [];
+    const listedLines = [];
+    const toldWhole = /* @__PURE__ */ new Set([
+      ...opts.shown ?? [],
+      ...items.filter((i) => i.data.entry === "adr").flatMap((i) => i.keys)
+    ]);
     for (const item of items) {
       const line = typeof item.data.line === "string" ? item.data.line : null;
       if (!line) continue;
@@ -12973,21 +13074,32 @@ var AdrBriefingSource = class {
         adrItems.push({ line, status: typeof item.data.status === "string" ? item.data.status : "unknown" });
       } else if (item.data.entry === "stale") {
         staleLines.push(line);
+      } else if (item.data.entry === "listed") {
+        if (typeof item.data.record !== "string" || !toldWhole.has(item.data.record)) listedLines.push(line);
       }
     }
-    if (adrItems.length === 0 && staleLines.length === 0) return null;
+    if (adrItems.length === 0 && staleLines.length === 0 && listedLines.length === 0) return null;
     const out = [];
+    const fullRecord = `full record: read the file path shown or run \`${ctx.cliCmd} show <slug>\``;
     if (opts.mode === "edit") {
       out.push(
-        `Edit paused once: read the records that apply to ${opts.rel || "this file"} (full record: read the file path shown or run \`${ctx.cliCmd} show <slug>\`), then send the edit again, changed if it needs to be. These won't pause an edit again this session (\`${ctx.cliCmd} for <path>\` lists them).`
+        `Edit paused once: read the records that apply to ${opts.rel || "this file"} (${fullRecord}), then send the edit again, changed if it needs to be. These won't pause an edit again this session (\`${ctx.cliCmd} for <path>\` lists them).`
       );
-    } else {
+    } else if (adrItems.length > 0 || staleLines.length > 0) {
+      const what = opts.earlier ? "files read earlier" : "what you just read";
       out.push(
-        `Records that apply to what you just read (each is told once; full record: read the file path shown or run \`${ctx.cliCmd} show <slug>\`; \`${ctx.cliCmd} for <path>\` lists them again):`
+        `Records that apply to ${what} (each is told once; ${fullRecord}; \`${ctx.cliCmd} for <path>\` lists them again):`
       );
     }
     for (const item of adrItems) out.push(item.line);
     for (const line of staleLines) out.push(line);
+    if (listedLines.length > 0) {
+      const what = opts.earlier ? "a search printed lines of earlier" : "your search printed lines of";
+      out.push(
+        `Records that apply to the files ${what}, named only (\`${ctx.cliCmd} show <slug>\` shows one; reading such a file whole tells it, and the first edit under it pauses with it):`,
+        ...listedLines
+      );
+    }
     const told = opts.shown ?? /* @__PURE__ */ new Set();
     if (adrItems.some((i) => i.status === "accepted") && !told.has(GUIDANCE_KEYS.accepted)) {
       out.push(
@@ -13119,6 +13231,13 @@ function ruleKey(rule) {
 function ruleRealpathKey(rule) {
   return seen(rule.root, `rulepath:${rule.realPath}`);
 }
+function nativeKeys(rule) {
+  return [seen(rule.root, `rulenative:${rule.bodyHash}`), seen(rule.root, `rulenativepath:${rule.realPath}`)];
+}
+function isNativeRuleKey(key) {
+  const k = key.slice(key.indexOf("\0") + 1);
+  return k.startsWith("rulenative:") || k.startsWith("rulenativepath:");
+}
 function ruleBriefKey(rule) {
   return seen(rule.root, `rulebrief:${rule.bodyHash}`);
 }
@@ -13132,28 +13251,25 @@ function matchScopedRules(root, rels, opts = {}) {
   if (rels.length === 0) return { items: [], silentShownKeys: [] };
   const seenSet = new Set(opts.shown ?? []);
   const nativeDirs = new Set(opts.nativeRuleDirs ?? []);
+  const nativeFor = opts.nativeFor ?? rels;
   const matching = loadScopedRules(root).filter((rule) => rels.some((rel) => matchesRel(rule, root, rel)));
+  const native = (rule) => nativeDirs.has(rule.dir) && nativeFor.some((rel) => matchesRel(rule, root, rel));
   const silentShownKeys = [];
   for (const rule of matching) {
-    if (!nativeDirs.has(rule.dir)) continue;
-    const bk = ruleKey(rule);
-    const pk = ruleRealpathKey(rule);
-    if (!seenSet.has(bk)) {
-      seenSet.add(bk);
-      silentShownKeys.push(bk);
-    }
-    if (!seenSet.has(pk)) {
-      seenSet.add(pk);
-      silentShownKeys.push(pk);
+    if (!native(rule)) continue;
+    for (const key of nativeKeys(rule)) {
+      if (seenSet.has(key)) continue;
+      seenSet.add(key);
+      silentShownKeys.push(key);
     }
   }
   const items = [];
   for (const rule of matching) {
-    if (nativeDirs.has(rule.dir)) continue;
+    if (native(rule)) continue;
     const bk = ruleKey(rule);
     const pk = ruleRealpathKey(rule);
     const ck = ruleBriefKey(rule);
-    if (seenSet.has(bk) || seenSet.has(pk)) continue;
+    if ([bk, pk, ...nativeKeys(rule)].some((k) => seenSet.has(k))) continue;
     if (opts.brief) {
       if (seenSet.has(ck)) continue;
       seenSet.add(ck);
@@ -13180,15 +13296,20 @@ var ScopedRuleBriefingSource = class {
   appliesOn = ["read"];
   collect(input) {
     if (input.files.length === 0) return { items: [], silentShownKeys: [] };
+    const viewed = input.ctx.nativeRulesOnShellView ? input.viewedWhole ?? [] : [];
     const matched = matchScopedRules(input.root, input.files, {
       shown: input.shown,
-      // A harness's own rule loading counts only for a file opened whole, not for lines a search or shell printed.
-      nativeRuleDirs: input.partial ? [] : input.ctx.nativeRuleDirs,
+      nativeRuleDirs: !input.partial || viewed.length > 0 ? input.ctx.nativeRuleDirs : [],
+      ...input.partial ? { nativeFor: viewed } : {},
       brief: input.partial === true
     });
     return { items: matched.items, silentShownKeys: matched.silentShownKeys };
   }
-  render(items) {
+  /** Rules the harness loaded itself stay marked after a compaction, though Claude Code re-attaches only those for the files the compaction names. */
+  keepsAfterCompaction(key) {
+    return isNativeRuleKey(key);
+  }
+  render(items, _ctx, opts = {}) {
     const out = [];
     const whole = new Set(items.filter((i) => i.data.brief !== true).map((i) => i.data.file));
     for (const item of items) {
@@ -13201,7 +13322,8 @@ var ScopedRuleBriefingSource = class {
       else if (typeof body === "string") out.push(`--- ${file}`, body);
     }
     if (out.length === 0) return null;
-    return ["Rules that apply to what you just read (each is told once):", ...out].join("\n");
+    const what = opts.earlier ? "files read earlier" : "what you just read";
+    return [`Rules that apply to ${what} (each is told once):`, ...out].join("\n");
   }
   /** A rule too long for one briefing: its path and title, and a request to read the file, instead of its body. */
   compact(item) {
@@ -13276,19 +13398,27 @@ var NoteSource = class {
   }
   /**
    * A reminder names only the records not yet named for this agent (`opts.shown`) or by an earlier note in the same
-   * output; one left with none renders nothing.
+   * output, and counts the others; one left with none to name renders nothing.
    */
   render(items, _ctx, opts = {}) {
     const told = new Set(opts.shown ?? []);
     const lines = [];
     for (const item of items) {
-      const { rel, names } = item.data;
+      const { rel, names, line } = item.data;
+      if (typeof line === "string") {
+        lines.push(line);
+        continue;
+      }
       if (typeof rel !== "string" || !Array.isArray(names)) continue;
-      const fresh = names.filter(
-        (n) => n !== null && typeof n === "object" && typeof n.mark === "string" && typeof n.name === "string" && !told.has(n.mark)
+      const all = names.filter(
+        (n) => n !== null && typeof n === "object" && typeof n.mark === "string" && typeof n.name === "string"
       );
-      fresh.forEach((n) => told.add(n.mark));
-      if (fresh.length > 0) lines.push(`Writing ${rel}: records in force: ${fresh.map((n) => n.name).join(", ")}.`);
+      const fresh = all.filter((n) => !told.has(n.mark));
+      all.forEach((n) => told.add(n.mark));
+      if (fresh.length === 0) continue;
+      const earlier = all.length - fresh.length;
+      const more = earlier > 0 ? ` (+${earlier} named earlier)` : "";
+      lines.push(`Writing ${rel}: records in force: ${fresh.map((n) => n.name).join(", ")}${more}.`);
     }
     return lines.length > 0 ? lines.join("\n") : null;
   }
@@ -13304,6 +13434,10 @@ function reminderNote(key, rel, names) {
     data: { rel, names: names.map((n) => ({ mark: n.mark, name: n.name })) }
   };
 }
+function massChangeNote(byRoot, id, line) {
+  const [root] = byRoot.keys();
+  return { sourceId: NOTES_SOURCE_ID, keys: [seen(root, `mass:${id}`)], data: { line } };
+}
 function asItem(raw) {
   if (raw === null || typeof raw !== "object" || Array.isArray(raw)) return null;
   const obj = raw;
@@ -13318,7 +13452,7 @@ function asItem(raw) {
     data: obj.data
   };
 }
-function shellChange(item, label, background = false) {
+function shellChange(item, label, { background = false, blocking = false } = {}) {
   return {
     sourceId: SHELL_SOURCE_ID,
     keys: item.keys,
@@ -13326,6 +13460,7 @@ function shellChange(item, label, background = false) {
     data: {
       label,
       ...background ? { background: true } : {},
+      ...blocking ? { blocking: true } : {},
       item: { sourceId: item.sourceId, keys: [...item.keys], ...item.marks ? { marks: [...item.marks] } : {}, data: item.data }
     }
   };
@@ -13347,15 +13482,16 @@ var ShellChangeSource = class {
       if (!inner) continue;
       const label = typeof item.data.label === "string" ? item.data.label : "files";
       const background = item.data.background === true;
-      const key = `${background ? "bg" : "fg"}\0${label}`;
-      const group = byLabel.get(key) ?? { label, background, inner: [] };
+      const blocking = item.data.blocking === true;
+      const key = `${background ? "bg" : "fg"}${blocking ? "!" : ""}\0${label}`;
+      const group = byLabel.get(key) ?? { label, background, blocking, inner: [] };
       group.inner.push(inner);
       byLabel.set(key, group);
     }
     const told = new Set(opts.shown ?? []);
     const parts = [];
-    for (const { label, background, inner } of byLabel.values()) {
-      const text = renderShellChange(inner, this.editSources, ctx, label, background, told);
+    for (const { label, background, blocking, inner } of byLabel.values()) {
+      const text = renderShellChange(inner, this.editSources, ctx, label, { background, blocking, shown: told });
       if (text === null) continue;
       parts.push(text);
       for (const item of inner) item.marks?.forEach((k) => told.add(k));
@@ -13396,6 +13532,21 @@ function compareRoots(snapshots) {
   }
   return byRoot;
 }
+function massChange(byRoot, ctx) {
+  let count = 0;
+  let limit = Number.POSITIVE_INFINITY;
+  for (const [root, rels] of byRoot) {
+    count += rels.length;
+    let own = BRIEFING_DEFAULTS.massChange;
+    try {
+      own = readConfig(root).config.briefing.massChange;
+    } catch {
+    }
+    limit = Math.min(limit, own);
+  }
+  if (count <= limit) return null;
+  return `${count} files changed while your command ran, probably another session; \`${ctx.cliCmd} for <path>\` if any are yours.`;
+}
 function listLabel(rels) {
   if (rels.length <= MAX_LISTED_FILES) return rels.join(", ");
   return `${rels.slice(0, MAX_LISTED_FILES).join(", ")} and ${rels.length - MAX_LISTED_FILES} more`;
@@ -13423,9 +13574,12 @@ var HookEngine = class {
     this.sources = [...sources, new ShellChangeSource(editSources), new NoteSource()];
     this.stopChecks = stopChecks;
   }
-  /** Renders `items` through every source, as a queued briefing is, for the agent whose state is `state`. */
-  renderAll(items, ctx, state) {
-    return renderBriefing(items, this.sources, ctx, { shown: new Set(state.shown) });
+  /**
+   * Renders `items` through every source for the agent whose state is `state`; `earlier` when they are an inline
+   * harness's queue, told after an unrelated call.
+   */
+  renderAll(items, ctx, state, earlier = false) {
+    return renderBriefing(items, this.sources, ctx, { shown: new Set(state.shown), ...earlier ? { earlier } : {} });
   }
   /** Flushes the agent's queue under `budget`, without taking the lock when the queue is empty. */
   flushQueued(scope, ctx, budget) {
@@ -13462,7 +13616,7 @@ var HookEngine = class {
     const queued = fitItems(
       queue,
       this.sources,
-      (xs) => this.renderAll(xs, ctx, state),
+      (xs) => this.renderAll(xs, ctx, state, ctx.delivery === "inline"),
       budget.remaining - ((first.text?.length ?? 0) + 1),
       budget.total
     );
@@ -13511,13 +13665,14 @@ var HookEngine = class {
           names = applicable.map(({ record }) => ({
             mark: namedKey(root, record.slug),
             name: record.status === "undecided" ? `${record.slug} (${record.title}; undecided)` : `${record.slug} (${record.title})`
-          })).filter((n) => !shown.has(n.mark) && !named.has(n.mark));
+          }));
         } catch {
           continue;
         }
-        if (names.length === 0) silent.push(writeKey(root, rel));
+        const fresh2 = names.filter((n) => !shown.has(n.mark) && !named.has(n.mark));
+        if (fresh2.length === 0) silent.push(writeKey(root, rel));
         else {
-          names.forEach((n) => named.add(n.mark));
+          fresh2.forEach((n) => named.add(n.mark));
           items.push(reminderNote(writeKey(root, rel), rel, names));
         }
       }
@@ -13544,7 +13699,7 @@ var HookEngine = class {
    * SessionStart handler: resets agent state on compaction, locates opted-in repos, and formats orientation.
    */
   onSessionStart({ scope, workspaceDirs, isCompact = false }, ctx) {
-    if (isCompact) this.store.clearAgent(scope.agentKey);
+    if (isCompact) this.store.clearAgent(scope.agentKey, (key) => this.sources.some((s) => s.keepsAfterCompaction?.(key)));
     const repos = locateRepos(workspaceDirs);
     if (repos.length === 0) return null;
     const listed = (labelled) => labelled.map(({ root, label }) => `  ${label}: records in ${safeRecordsDir(root)}/`);
@@ -13593,10 +13748,14 @@ var HookEngine = class {
     const knownByRoot = /* @__PURE__ */ new Map();
     const isShell = typeof shellCommand === "string" && shellCommand.length > 0;
     let whole = new Set(search2 ? [] : files);
+    let searched = new Set(search2 ? files : []);
+    let viewed = /* @__PURE__ */ new Set();
     if (isShell) {
       const parsed = shellKind === "powershell" ? parsePowerShellCommand(shellCommand, baseCwd) : parseShellCommand(shellCommand, baseCwd, { stdout: shellOutput, globstar });
       allFiles.push(...parsed.files);
       whole = parsed.wholeFiles;
+      searched = parsed.searchFiles;
+      viewed = parsed.viewedWhole;
       if (!failed) {
         for (const [root, slugs] of parsed.knownSlugsByRoot) {
           const set = knownByRoot.get(root) ?? /* @__PURE__ */ new Set();
@@ -13607,9 +13766,18 @@ var HookEngine = class {
     }
     const byRoot = /* @__PURE__ */ new Map();
     const allByRoot = /* @__PURE__ */ new Map();
+    const searchedByRoot = /* @__PURE__ */ new Map();
+    const viewedByRoot = /* @__PURE__ */ new Map();
+    const tag = (map, root, rel) => {
+      const rels = map.get(root) ?? [];
+      if (!rels.includes(rel)) rels.push(rel);
+      map.set(root, rels);
+    };
     for (const file of allFiles.filter(Boolean)) {
       const found = locate(baseCwd, file);
       if (!found) continue;
+      if (searched.has(file)) tag(searchedByRoot, found.root, found.rel);
+      if (viewed.has(file)) tag(viewedByRoot, found.root, found.rel);
       let dir;
       try {
         dir = readConfig(found.root).config.records;
@@ -13632,6 +13800,21 @@ var HookEngine = class {
         byRoot.set(found.root, rels);
       }
     }
+    for (const [root, rels] of allByRoot) {
+      let ignored;
+      try {
+        ignored = ignoredPaths(root, rels);
+      } catch {
+        continue;
+      }
+      if (ignored.size === 0) continue;
+      const kept = rels.filter((rel) => !ignored.has(rel));
+      if (kept.length > 0) allByRoot.set(root, kept);
+      else allByRoot.delete(root);
+      const adr = (byRoot.get(root) ?? []).filter((rel) => !ignored.has(rel));
+      if (adr.length > 0) byRoot.set(root, adr);
+      else byRoot.delete(root);
+    }
     if (allByRoot.size === 0 && knownByRoot.size === 0) return queuedOnly();
     const snapshot = this.store.read(scope.agentKey);
     const shownSet = new Set(snapshot.shown);
@@ -13653,6 +13836,8 @@ var HookEngine = class {
             shown: shownSet,
             isShell,
             partial: isShell || search2,
+            searchFiles: searchedByRoot.get(root) ?? [],
+            viewedWhole: viewedByRoot.get(root) ?? [],
             ctx
           });
           computedItems.push(...contribution.items);
@@ -13664,8 +13849,18 @@ var HookEngine = class {
     if (computedItems.length === 0 && silentShownKeys.length === 0 && knownByRoot.size === 0) return queuedOnly();
     return this.store.update(scope.agentKey, (state) => {
       for (const [root, slugs] of knownByRoot) noteKnown(state, root, [...slugs]);
-      enqueue(state, computedItems, silentShownKeys);
-      return ctx.delivery === "inline" ? flush(state, this.sources, ctx, budget) : null;
+      if (ctx.delivery !== "inline") {
+        enqueue(state, computedItems, silentShownKeys);
+        return null;
+      }
+      enqueue(state, [], silentShownKeys);
+      const queued = flush(state, this.sources, ctx, budget);
+      if (state.pending.length > 0) {
+        enqueue(state, computedItems);
+        return queued;
+      }
+      const own = deliver(state, computedItems, this.sources, (xs) => this.renderAll(xs, ctx, state), budget);
+      return [queued, own].filter(Boolean).join("\n") || null;
     });
   }
   /**
@@ -13753,12 +13948,22 @@ var HookEngine = class {
     });
   }
   /**
+   * A shell call refused before it ran (Claude Code's auto-mode classifier): drops its pre-shell time uncompared, as the
+   * command changed nothing. Held on, it would be compared at the next Stop and charged with whatever changed since. A
+   * call the user refuses at the permission prompt sends no such event: its time is compared at Stop.
+   */
+  onShellDenied({ scope, toolUseId }) {
+    if (!toolUseId || !scope.agentKey) return;
+    if (!this.store.read(scope.agentKey).shell?.[toolUseId]) return;
+    this.store.update(scope.agentKey, (state) => takeSnapshot(state, toolUseId));
+  }
+  /**
    * PostToolUse (shell) handler: the files in the tool call's roots that changed since its pre-shell time become this
    * session's files (Stop); unseen records or stale markers for them are returned as a block message (queued on
    * deferred harnesses), and the changed files with none get first-write reminders. Drops the stored time. The
    * session's files are noted before anything is marked shown, so a failure there loses no rendered text.
    */
-  onPostShell({ scope, toolUseId, budget: given }, ctx) {
+  onPostShell({ scope, toolUseId, blocks = false, budget: given }, ctx) {
     const budget = given ?? new Budget(ctx.budget);
     const none = { block: null, context: null };
     if (!toolUseId || !scope.agentKey) return none;
@@ -13771,6 +13976,19 @@ var HookEngine = class {
     if (byRoot.size === 0) {
       this.store.update(scope.agentKey, dropSnapshot);
       return none;
+    }
+    const folded = massChange(byRoot, ctx);
+    if (folded) {
+      return this.store.update(scope.agentKey, (state) => {
+        dropSnapshot(state);
+        if (ctx.delivery !== "inline") {
+          enqueue(state, [massChangeNote(byRoot, toolUseId, folded)]);
+          return none;
+        }
+        const queued = flush(state, this.sources, ctx, budget, folded.length + 1);
+        budget.spend(folded);
+        return { block: null, context: [queued, folded].filter(Boolean).join("\n") };
+      });
     }
     const shownSet = new Set(this.store.read(scope.agentKey).shown);
     const computedItems = this.editItems(byRoot, shownSet, ctx);
@@ -13787,7 +14005,8 @@ var HookEngine = class {
       const surviving = unseen(computedItems, new Set(state.shown));
       markShown(state, reminder.silent);
       if (surviving.length > 0) {
-        const changes = surviving.map((item) => shellChange(item, label));
+        const blocking = blocks && ctx.delivery === "inline";
+        const changes = surviving.map((item) => shellChange(item, label, { blocking }));
         const keys = new Set(changes.flatMap((i) => i.keys));
         state.pending = state.pending.filter((p) => !p.keys.some((k) => keys.has(k)));
         if (ctx.delivery !== "inline") {
@@ -13813,12 +14032,12 @@ var HookEngine = class {
    * open on its own. A `taskId` (the command went on in the background) defers the comparison to the first Stop after
    * the task ends. Shares one budget across all it returns.
    */
-  onShellCall({ scope, toolUseId, taskId, command, shellKind, output, failed, globstar, cwd }, ctx) {
+  onShellCall({ scope, toolUseId, taskId, command, shellKind, output, failed, blocks, globstar, cwd }, ctx) {
     const budget = new Budget(ctx.budget);
     let shell = { block: null, context: null };
     try {
       const deferred = taskId ? this.onBackgroundShell({ scope, toolUseId, taskId }) : false;
-      if (!deferred) shell = this.onPostShell({ scope, toolUseId, budget }, ctx);
+      if (!deferred) shell = this.onPostShell({ scope, toolUseId, blocks, budget }, ctx);
     } catch {
     }
     let briefing = null;
@@ -13852,9 +14071,9 @@ var HookEngine = class {
   /**
    * At Stop: compares every kept background time whose task is not in `running` (one listing per root for all of
    * them), drops those and any older than a day, and records the changed files as the session's (so the same Stop's
-   * comment check covers them).
+   * comment check covers them) unless they are a mass change.
    */
-  endedBackground(scope, running) {
+  endedBackground(scope, running, ctx) {
     const none = /* @__PURE__ */ new Map();
     if (!scope.sessionKey) return none;
     const kept = this.store.read(scope.sessionKey).background ?? {};
@@ -13864,23 +14083,24 @@ var HookEngine = class {
     const expired = Object.keys(kept).filter((id) => live.has(id) && now - kept[id].at >= BACKGROUND_TTL_MS);
     if (ended.length === 0 && expired.length === 0) return none;
     const byRoot = compareRoots(ended.map((id) => kept[id]));
+    const own = massChange(byRoot, ctx) === null;
     this.store.update(scope.sessionKey, (state) => {
       const rest = Object.fromEntries(
         Object.entries(state.background ?? {}).filter(([id]) => !ended.includes(id) && !expired.includes(id))
       );
       if (Object.keys(rest).length > 0) state.background = rest;
       else delete state.background;
-      for (const [root, rels] of byRoot) noteFiles(state, root, rels);
+      if (own) for (const [root, rels] of byRoot) noteFiles(state, root, rels);
     });
     return byRoot;
   }
   /**
    * At Stop: compares the agent's foreground start times still held (a call whose post hook never came: cut off, such
-   * as one the user cancelled) as a post-shell hook would, drops them, and records
-   * the changed files as the session's. Nothing is compared when the harness says work is still running (`idle`
+   * as one the user cancelled) as a post-shell hook would, drops them, and records the changed files as the session's
+   * unless they are a mass change. Nothing is compared when the harness says work is still running (`idle`
    * false): a held call may not have ended.
    */
-  heldForeground(scope, idle) {
+  heldForeground(scope, idle, ctx) {
     const none = /* @__PURE__ */ new Map();
     if (idle === false || !scope.agentKey) return none;
     const held = this.store.read(scope.agentKey).shell ?? {};
@@ -13890,7 +14110,7 @@ var HookEngine = class {
     this.store.update(scope.agentKey, (state) => {
       for (const id of ids) takeSnapshot(state, id);
     });
-    if (byRoot.size > 0) {
+    if (byRoot.size > 0 && massChange(byRoot, ctx) === null) {
       this.store.update(scope.sessionKey, (state) => {
         for (const [root, rels] of byRoot) noteFiles(state, root, rels);
       });
@@ -13902,10 +14122,20 @@ var HookEngine = class {
    * when `background`, or a cut-off foreground call): unseen records or stale markers, rendered like a post-shell
    * message under what is left of the Stop output's `budget`, then first-write reminders for the changed files with
    * none. What does not fit is queued, unmarked; with nothing unseen, the reminders are queued for the next read.
-   * Without a `budget` (a Stop that may not block), everything is queued.
+   * Without a `budget` (a Stop that passes), everything is queued. A mass change is its one line instead.
    */
   tellStopChanges(scope, byRoot, budget, ctx, background) {
     if (byRoot.size === 0) return null;
+    const folded = massChange(byRoot, ctx);
+    if (folded) {
+      if (budget && folded.length + 1 <= budget.remaining) {
+        budget.spend(folded);
+        return folded;
+      }
+      const id = `stop:${background ? "bg" : "fg"}:${Date.now()}`;
+      this.store.update(scope.agentKey, (state) => enqueue(state, [massChangeNote(byRoot, id, folded)]));
+      return null;
+    }
     const shownSet = new Set(this.store.read(scope.agentKey).shown);
     const computedItems = this.editItems(byRoot, shownSet, ctx);
     const reminder = this.reminders(byRoot, shownSet, new Set(computedItems.flatMap((i) => i.keys)));
@@ -13915,7 +14145,7 @@ var HookEngine = class {
       const surviving = unseen(computedItems, new Set(state.shown));
       markShown(state, reminder.silent);
       if (surviving.length > 0) {
-        const changes = surviving.map((item) => shellChange(item, label, background));
+        const changes = surviving.map((item) => shellChange(item, label, { background }));
         const keys = new Set(changes.flatMap((i) => i.keys));
         state.pending = state.pending.filter((p) => !p.keys.some((k) => keys.has(k)));
         if (!budget) {
@@ -13942,24 +14172,28 @@ var HookEngine = class {
   /**
    * Stop handler: compares the shell commands that ended with no post hook to tell them (background commands the
    * harness no longer lists as running, and held foreground calls unless the harness says work is still running), then,
-   * at a handover that is not already a continuation (keyed turns are never treated as one), runs git status and all registered stop checks outside the lock
-   * for every dirty repo. Blocks once with, under one budget, the checks' unflagged lines (lint, whole) charged first,
-   * then the shell-change messages, then the flagged lines (long comments) that still fit; flagged lines that do not
-   * fit stay unflagged for the next Stop. A Stop that may not block (a continuation, or no handover) queues the
-   * messages for the next read or pause. A failing check step never costs a message already marked shown.
+   * at a handover that is not already a continuation (keyed turns are never treated as one), runs git status and all
+   * registered stop checks outside the lock for every dirty repo. Shell changes alone never block: with no check line,
+   * their messages are queued for the next tool call and the Stop passes. A Stop the checks block carries, under one
+   * budget, the unflagged lines (lint, whole) first, then the flagged lines (long comments) that fit, then the
+   * shell-change messages in what is left; what does not fit stays unflagged or queued. A Stop that may not block (a
+   * continuation, or no handover) queues the messages too.
    */
   onStop(params, ctx) {
     const pass = { block: false, reason: "" };
     const { scope } = params;
-    const foreground = this.heldForeground(scope, params.idle);
-    const background = params.runningTasks ? this.endedBackground(scope, params.runningTasks) : /* @__PURE__ */ new Map();
-    const continuing = params.alreadyContinuing === true && params.stopTurnKey === void 0;
-    if (continuing || params.handover === false) {
+    const foreground = this.heldForeground(scope, params.idle, ctx);
+    const background = params.runningTasks ? this.endedBackground(scope, params.runningTasks, ctx) : /* @__PURE__ */ new Map();
+    const queueChanges = () => {
       try {
         this.tellStopChanges(scope, foreground, null, ctx, false);
         this.tellStopChanges(scope, background, null, ctx, true);
       } catch {
       }
+    };
+    const continuing = params.alreadyContinuing === true && params.stopTurnKey === void 0;
+    if (continuing || params.handover === false) {
+      queueChanges();
       return pass;
     }
     let prepared = null;
@@ -13969,17 +14203,24 @@ var HookEngine = class {
     }
     const budget = new Budget(ctx.budget);
     budget.spend(prepared && prepared.whole.length > 0 ? prepared.whole.join("\n") : null);
-    const shell = [
-      this.tellStopChanges(scope, foreground, budget, ctx, false),
-      this.tellStopChanges(scope, background, budget, ctx, true)
-    ];
     let lines = [];
     try {
       lines = prepared ? this.claimStop(params, prepared, budget) : [];
     } catch {
     }
-    const reason = [...shell, ...lines].filter(Boolean).join("\n");
-    return reason ? { block: true, reason } : pass;
+    if (lines.length === 0) {
+      queueChanges();
+      return pass;
+    }
+    let shell = [];
+    try {
+      shell = [
+        this.tellStopChanges(scope, foreground, budget, ctx, false),
+        this.tellStopChanges(scope, background, budget, ctx, true)
+      ];
+    } catch {
+    }
+    return { block: true, reason: [...lines, ...shell].filter(Boolean).join("\n") };
   }
   /**
    * The stop checks prepared lock-free for every dirty repo, or null when there is nothing to check (no dirty repo, or
@@ -14077,7 +14318,11 @@ function fitFlagged(check, flagged, budget) {
   budget.spend(lines.join("\n"));
   return { lines, keys };
 }
-function renderShellChange(items, sources, ctx, label, background = false, shown = /* @__PURE__ */ new Set()) {
+function renderShellChange(items, sources, ctx, label, {
+  background = false,
+  blocking = false,
+  shown = /* @__PURE__ */ new Set()
+} = {}) {
   const body = [];
   for (const source of sources) {
     const mine = items.filter((i) => i.sourceId === source.id);
@@ -14086,8 +14331,11 @@ function renderShellChange(items, sources, ctx, label, background = false, shown
     if (rendered) body.push(...rendered.split("\n").slice(1));
   }
   if (body.length === 0) return null;
+  const fullRecord = `full record: read the file path shown or run \`${ctx.cliCmd} show <slug>\``;
+  const command = `your ${background ? "background " : ""}shell command`;
   return [
-    `${label} changed while your ${background ? "background " : ""}shell command ran; these records apply (full record: read the file path shown or run \`${ctx.cliCmd} show <slug>\`):`,
+    // A block says why it stops the agent: these records are new to it.
+    blocking ? `Records you haven't seen yet apply to ${label}, which changed while ${command} ran (${fullRecord}):` : `${label} changed while ${command} ran; these records apply (${fullRecord}):`,
     ...body,
     // Chochin cannot tell which session wrote a file: another session or tool in the worktree may have.
     "If your command did not change a file (another session or tool in this worktree did), say so in one line and carry on; otherwise check your change against these records."
@@ -14154,6 +14402,9 @@ function agyContext(opts = {}) {
     skillName: "maintain",
     delivery: "deferred",
     nativeRuleDirs: [],
+    nativeRulesOnShellView: false,
+    // Whether agy shows the agent a pre-edit deny's reason is unverified: a search keeps its full summaries here.
+    searchNamesOnly: false,
     budget: AGY_BUDGET
   };
 }
@@ -14338,6 +14589,8 @@ function claudeContext(opts = {}) {
     skillName: "chochin:maintain",
     delivery: "inline",
     nativeRuleDirs: [CLAUDE_RULES_DIR],
+    nativeRulesOnShellView: true,
+    searchNamesOnly: true,
     budget: CLAUDE_BUDGET
   };
 }
@@ -14371,6 +14624,15 @@ function shellStdout(response) {
   if (response === null || typeof response !== "object" || Array.isArray(response)) return void 0;
   const out = response.stdout;
   return typeof out === "string" ? out : void 0;
+}
+var EXIT_CODE_LINE = /^Exit code -?\d+[^\S\r\n]*(?:\r?\n|$)/;
+var TIMED_OUT_LINE = /^Command timed out after /m;
+function failedShellOutput(input) {
+  if (input.is_interrupt === true || typeof input.error !== "string") return "";
+  const exit = EXIT_CODE_LINE.exec(input.error);
+  if (!exit) return "";
+  const rest = input.error.slice(exit[0].length);
+  return TIMED_OUT_LINE.test(rest) ? "" : rest;
 }
 function runningTaskIds(tasks) {
   if (!Array.isArray(tasks)) return void 0;
@@ -14466,6 +14728,10 @@ var ClaudeAdapter = class extends BaseHarnessAdapter {
         }
         return "";
       }
+      case "shell-denied": {
+        this.engine.onShellDenied({ scope, toolUseId: nonEmptyString(input.tool_use_id) });
+        return "";
+      }
       case "post-read":
       case "post-failure": {
         const failed = event === "post-failure";
@@ -14486,11 +14752,12 @@ var ClaudeAdapter = class extends BaseHarnessAdapter {
             taskId: failed ? null : backgroundTaskId(input.tool_response),
             command: nonEmptyString(toolInput?.command) ?? "",
             shellKind: toolName === "PowerShell" ? "powershell" : "posix",
-            // PostToolUseFailure carries no stdout: grep's and rg's exit 1 is "no match", so a search there printed
-            // nothing (its files with matches, if any, are unknown; none is the reading that cannot over-brief).
-            output: failed ? "" : shellStdout(input.tool_response),
+            // A failed `&&` chain still names the files a search in it printed.
+            output: failed ? failedShellOutput(input) : shellStdout(input.tool_response),
             // It showed nothing whole either: a `chochin show` that failed (not found, say) marks no record known.
             failed,
+            // PostToolUseFailure takes no decision, so only PostToolUse's shell message blocks.
+            blocks: !failed,
             globstar: shellGlobstar(this.env.SHELL),
             cwd: base
           },
@@ -14535,6 +14802,7 @@ var HOOK_EVENTS = [
   "pre-shell",
   "post-read",
   "post-failure",
+  "shell-denied",
   "pre-invocation",
   "stop"
 ];
@@ -14589,6 +14857,7 @@ var CONFIG_TEMPLATE = `# chochin: architecture decision records kept in this rep
 # briefing:
 #   broad-files: ${BRIEFING_DEFAULTS.broadFiles}             # a record whose scope matches more tracked files is told after a read
 #                                # only when the file mentions one of its tags' keywords
+#   mass-change: ${BRIEFING_DEFAULTS.massChange}              # a shell call that changed more files is told in one line, no records
 `;
 var TAGS_TEMPLATE = `# The tag vocabulary. Each tag says what it covers and the words that find it; chochin search
 # matches those words, so name them the way people ask. Add tags with: chochin tags add <name> --covers "..." --keywords a,b

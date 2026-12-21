@@ -13,16 +13,24 @@ export interface ParsedShellCommand {
    * the only shell views that make a record file known. Every other read is partial.
    */
   wholeFiles: Set<string>
+  /** Of `files`, those only a search (grep, rg, `git grep`) printed lines of: no other command in the line showed them. */
+  searchFiles: Set<string>
+  /**
+   * Of `files`, those a command showed as its one file (`cat`, `head`, a `sed -n` line range; no pipe or output
+   * redirect): Claude Code counts such a view as a read and loads the file's path-scoped rules itself.
+   */
+  viewedWhole: Set<string>
   knownSlugsByRoot: Map<string, string[]>
 }
 
 export interface ParseShellOptions {
   findRoot?: (dir: string) => string | null
   /**
-   * The command's output (Claude Code's `tool_response.stdout`, agy's `result`); `""` when it printed nothing,
-   * `undefined` when it is unknown. A search (grep, rg, `git grep`) reads the files its lines name, or its one named
-   * file if it printed anything; a git patch command that names no file (`git diff`) the files its headers name.
-   * Unknown output leaves a search the files it was given.
+   * The command's output (Claude Code's `tool_response.stdout`, or a failed call's `error` after its `Exit code N`
+   * line; agy's `result`); `""` when it printed nothing, `undefined` when it is unknown. A search (grep, rg, `git grep`)
+   * reads the files its lines name, or its one named file if it printed a line that is not an error; a git patch
+   * command that names no file (`git diff`) the files its headers name. Output that is only shell errors counts as
+   * nothing printed by any command in the line. Unknown output leaves a search the files it was given.
    */
   stdout?: string
   /** An unquoted `**\/` spans directories, as in zsh (the adapter knows the agent's shell). Default: false. */
@@ -43,8 +51,18 @@ const DOUBLE_QUOTE_ESCAPES = new Set(['"', "\\", "$", "`", "\n"])
 const UNQUOTED_ESCAPES = new Set([" ", "\t", "\n", "\r", ";", "|", "&", "(", ")", "'", '"', "<", ">", "$", "`"])
 
 type ShellNode =
-  /** `quotedIndices`: tokens that held quotes, which the shell neither brace- nor glob-expands. */
-  | { type: "segment"; tokens: string[]; redirectOutIndices: Set<number>; quotedIndices: Set<number>; pipedOut: boolean }
+  /**
+   * `quotedIndices`: tokens that held quotes, which the shell neither brace- nor glob-expands. `redirectsOut`: the
+   * segment redirects an output stream (`>`, `>>`, `2>`, `2>&1`, `&>`).
+   */
+  | {
+      type: "segment"
+      tokens: string[]
+      redirectOutIndices: Set<number>
+      quotedIndices: Set<number>
+      pipedOut: boolean
+      redirectsOut: boolean
+    }
   | { type: "push" }
   | { type: "pop" }
 
@@ -57,6 +75,7 @@ function tokenizeShell(command: string): ShellNode[] {
   let tokens: string[] = []
   let redirectOutIndices = new Set<number>()
   let quotedIndices = new Set<number>()
+  let redirectsOut = false
   let current = ""
   let hasToken = false
   let tokenQuoted = false
@@ -92,11 +111,12 @@ function tokenizeShell(command: string): ShellNode[] {
     flushToken()
     nextIsRedirectOut = false
     if (tokens.length > 0) {
-      nodes.push({ type: "segment", tokens, redirectOutIndices, quotedIndices, pipedOut })
+      nodes.push({ type: "segment", tokens, redirectOutIndices, quotedIndices, pipedOut, redirectsOut })
       tokens = []
       redirectOutIndices = new Set()
       quotedIndices = new Set()
     }
+    redirectsOut = false
   }
 
   /** Consumes heredoc body lines starting right after `\n` at `pos`, returning the new index. */
@@ -195,6 +215,7 @@ function tokenizeShell(command: string): ShellNode[] {
       if (next === ">") {
         flushToken()
         nextIsRedirectOut = true
+        redirectsOut = true
         i++
         if (command[i + 1] === ">") i++
         continue
@@ -223,6 +244,7 @@ function tokenizeShell(command: string): ShellNode[] {
         flushToken()
       }
       if (ch === ">") {
+        redirectsOut = true
         if (next === ">" || next === "&") {
           i++
           if (next === "&") {
@@ -572,11 +594,63 @@ export function showsContent(tokens: readonly string[], start: number): boolean 
 
 /** Commands that print a whole file: a record file they show (not piped on) counts as read in full. */
 const WHOLE_COMMANDS = new Set(["cat", "bat", "less", "more"])
+/** Commands whose view of one file Claude Code counts as a read of it (`sed` only as `sed -n` with a line range). */
+const VIEW_COMMANDS = new Set(["cat", "head", "sed"])
 /** Most paths one word expands to, and most output lines and files taken from a command's output. */
 const MAX_EXPANSIONS = 200
 const MAX_OUTPUT_LINES = 20000
 const MAX_OUTPUT_FILES = 50
 const GLOB_CHARS = /[*?[]/
+
+/**
+ * A line the shell printed because it could not run a command: zsh's `(eval):1: no matches found: *.cs` (it runs
+ * nothing of that command then), bash's `bash: line 1: x: command not found`, a parse or syntax error.
+ */
+const SHELL_ERROR_LINE =
+  /^(?:\(eval\)|-?(?:ba|z|da|k)?sh):.*?(?:no matches found|command not found|no such file or directory|syntax error|parse error)/i
+/** A line a command printed about a file it could not read: `grep: x.ts: No such file or directory`. */
+const FILE_ERROR_LINE = /^[^\s:]+: .*?: (?:no such file or directory|permission denied|is a directory|not a directory)/i
+
+function outputLines(output: string): string[] {
+  return output.split(/\r?\n/, MAX_OUTPUT_LINES).filter((line) => line.trim().length > 0)
+}
+
+/** Whether a command printed lines and every one is a shell error: the shell ran nothing that printed. */
+export function onlyShellErrors(output: string): boolean {
+  const lines = outputLines(output)
+  return lines.length > 0 && lines.every((line) => SHELL_ERROR_LINE.test(line))
+}
+
+/** Whether a command printed a line that is neither a shell error nor a command's error about a file. */
+function printedOutput(output: string): boolean {
+  return outputLines(output).some((line) => !SHELL_ERROR_LINE.test(line) && !FILE_ERROR_LINE.test(line))
+}
+
+/** Whether a `sed` call only prints (`-n`, `--quiet`, `--silent`) and edits nothing in place (`-i`, `--in-place`). */
+function sedPrintsOnly(tokens: readonly string[], start: number): boolean {
+  const opts = tokens.slice(start + 1).filter((t) => t.startsWith("-"))
+  const quiet = opts.some((t) => t === "--quiet" || t === "--silent" || /^-[a-zA-Z]*n[a-zA-Z]*$/.test(t))
+  const inPlace = opts.some((t) => t.startsWith("--in-place") || /^-[a-zA-Z]*i/.test(t))
+  return quiet && !inPlace
+}
+
+/** A `sed` script that prints a line range: `5p`, `1,20p`, `5,$p`. */
+const SED_LINE_RANGE = /^\s*\d+\s*(?:,\s*(?:\d+|\$)\s*)?p\s*$/
+
+/** Whether every script a `sed` call runs prints a line range (`-n` itself is `sedPrintsOnly`'s). */
+function sedPrintsLineRange(tokens: readonly string[], start: number): boolean {
+  const scripts: string[] = []
+  let operandScript: string | null = null
+  for (let i = start + 1; i < tokens.length; i++) {
+    const t = tokens[i]
+    if (t === "-f" || t.startsWith("--file") || /^-[a-zA-Z]*f/.test(t)) return false
+    if (t === "--expression" || /^-[a-zA-Z]*e$/.test(t)) scripts.push(tokens[++i] ?? "")
+    else if (t.startsWith("--expression=")) scripts.push(t.slice("--expression=".length))
+    else if (!t.startsWith("-") && operandScript === null) operandScript = t
+  }
+  if (scripts.length === 0 && operandScript !== null) scripts.push(operandScript)
+  return scripts.length > 0 && scripts.every((s) => SED_LINE_RANGE.test(s))
+}
 
 /** Whether a `bat` call prints only some lines (`-r`, `--line-range`). */
 function batRange(tokens: readonly string[], start: number): boolean {
@@ -792,7 +866,15 @@ export function parseShellCommand(
   const files: string[] = []
   const seenFiles = new Set<string>()
   const wholeFiles = new Set<string>()
+  const searched = new Set<string>()
+  const shownOtherwise = new Set<string>()
+  const viewedWhole = new Set<string>()
   const slugsByRoot = new Map<string, Set<string>>()
+  // CHOCHIN briefed-in-proportion-within-a-budget: output that is only shell errors (an unmatched zsh glob aborts that
+  // command) is nothing printed, so the command read nothing and showed nothing whole.
+  if (opts.stdout !== undefined && onlyShellErrors(opts.stdout)) {
+    return { files, wholeFiles, searchFiles: searched, viewedWhole, knownSlugsByRoot: new Map() }
+  }
   const addFile = (abs: string): void => {
     if (seenFiles.has(abs)) return
     seenFiles.add(abs)
@@ -924,30 +1006,52 @@ export function parseShellCommand(
 
     const out = opts.stdout
     if (kind === "lines" && out !== undefined) {
-      // CHOCHIN briefed-just-in-time-within-a-budget: a search reads the files its known output names, not its arguments.
-      const printed = out.trim().length > 0
+      // CHOCHIN briefed-in-proportion-within-a-budget: a search reads the files its known output names, not its arguments.
+      // An error alone (`grep: x.ts: No such file or directory`) prints none of the file.
+      const printed = printedOutput(out)
       const pathless =
         !sawDir && operands.length > 1 && grepOmitsPaths(tokens, gitSub === null ? start : argFrom - 1, grepKind(word, gitSub))
+      const addSearched = (abs: string): void => {
+        addFile(abs)
+        searched.add(abs)
+      }
       if ((!sawDir && operands.length === 1) || pathless) {
         // `-h` / `--no-filename` prints lines without paths: any line printed counts every file given.
-        if (printed) operands.forEach(addFile)
+        if (printed) operands.forEach(addSearched)
       } else {
         const only = sawDir || operands.length === 0 ? undefined : new Set(operands)
-        contentLineFiles(out, argBase === null ? [] : [argBase], [], only).forEach(addFile)
+        contentLineFiles(out, argBase === null ? [] : [argBase], [], only).forEach(addSearched)
       }
       continue
     }
+    // CHOCHIN briefed-in-proportion-within-a-budget: Claude Code loads a rule only for a one-file view with no pipe or
+    // redirect (and `sed -n` only with a line range); only output redirects are checked, any other view gets the pointer.
+    const viewed =
+      operands.length === 1 &&
+      !sawDir &&
+      !node.pipedOut &&
+      !node.redirectsOut &&
+      VIEW_COMMANDS.has(word) &&
+      (word !== "sed" || (sedPrintsOnly(tokens, start) && sedPrintsLineRange(tokens, start)))
     for (const abs of operands) {
       addFile(abs)
+      // A search whose output is unknown keeps its arguments, still as a search's.
+      if (kind === "lines") searched.add(abs)
+      else shownOtherwise.add(abs)
       if (whole) wholeFiles.add(abs)
+      if (viewed) viewedWhole.add(abs)
     }
     // A patch of the whole tree (`git diff`, `git show HEAD`) names its files only in what it printed.
     if (kind === "patch" && out && argBase !== null && (operands.length === 0 || sawDir)) {
-      diffHeaderFiles(out, gitTop(argBase) ?? argBase, argBase).forEach(addFile)
+      for (const abs of diffHeaderFiles(out, gitTop(argBase) ?? argBase, argBase)) {
+        addFile(abs)
+        shownOtherwise.add(abs)
+      }
     }
   }
 
   const knownSlugsByRoot = new Map<string, string[]>()
   for (const [root, set] of slugsByRoot) knownSlugsByRoot.set(root, [...set])
-  return { files, wholeFiles, knownSlugsByRoot }
+  const searchFiles = new Set([...searched].filter((abs) => !shownOtherwise.has(abs)))
+  return { files, wholeFiles, searchFiles, viewedWhole, knownSlugsByRoot }
 }

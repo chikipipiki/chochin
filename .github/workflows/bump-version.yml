@@ -1,0 +1,57 @@
+name: bump-version
+
+on:
+  workflow_dispatch:
+    inputs:
+      bump:
+        description: Which part of the version to raise
+        type: choice
+        options: [patch, minor, major]
+        default: patch
+
+permissions:
+  contents: write
+  pull-requests: write
+  actions: write
+
+jobs:
+  open-pr:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: main
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 20
+          cache: npm
+      - run: npm ci
+      - name: Raise the version in package.json, the lockfile and the plugin manifests
+        id: version
+        env:
+          BUMP: ${{ inputs.bump }}
+        run: |
+          OLD=$(node -p "require('./package.json').version")
+          NEW=$(npm version "$BUMP" --no-git-tag-version | sed 's/^v//')
+          sed -i "s/\"version\": \"$OLD\"/\"version\": \"$NEW\"/" \
+            .claude-plugin/marketplace.json \
+            plugins/chochin/.claude-plugin/plugin.json \
+            plugins/chochin/.antigravity-plugin/plugin.json
+          echo "version=$NEW" >> "$GITHUB_OUTPUT"
+      # The build fails if a manifest's version differs from package.json, and stamps the version into the bundle.
+      - run: npm run build
+      - name: Open the PR
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          BRANCH="release/v$VERSION"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git switch -c "$BRANCH"
+          git commit -am "chore(release): v$VERSION"
+          git push origin "$BRANCH"
+          gh pr create --base main --head "$BRANCH" --title "chore(release): v$VERSION" \
+            --body "Raises the version to $VERSION in package.json, the lockfile, the plugin manifests and the bundle. Merging it tags v$VERSION and publishes it (release.yml)."
+          # WHY: a PR opened with GITHUB_TOKEN starts no workflows, so the required checks are started by hand.
+          gh workflow run ci.yml --ref "$BRANCH"

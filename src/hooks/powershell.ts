@@ -159,5 +159,6 @@ export function parsePowerShellCommand(
   }
   const knownSlugsByRoot = new Map<string, string[]>()
   for (const [root, set] of slugsByRoot) knownSlugsByRoot.set(root, [...set])
-  return { files, wholeFiles, knownSlugsByRoot }
+  // PowerShell takes no files from a search's output, and Claude Code's own rule loading on its views is undescribed.
+  return { files, wholeFiles, searchFiles: new Set(), viewedWhole: new Set(), knownSlugsByRoot }
 }

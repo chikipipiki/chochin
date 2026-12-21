@@ -130,7 +130,7 @@ describe("the PowerShell tool through the Claude adapter (G4)", () => {
     r.write("src/service.cs", "x\n")
     const out = run(dir, "post-read", call(r, "Set-Content src/service.cs 'x'"))
     expect(out.decision).toBe("block")
-    expect(out.reason).toContain("src/service.cs changed while your shell command ran")
+    expect(out.reason).toContain("apply to src/service.cs, which changed while your shell command ran")
   })
 
   it("a failing PowerShell call still gets the shell message, as PostToolUseFailure context", () => {
@@ -141,6 +141,8 @@ describe("the PowerShell tool through the Claude adapter (G4)", () => {
     const out = run(dir, "post-failure", { ...call(r, "./gen.ps1"), error: "Exit code 1" } as ClaudeHookInput)
     expect(out.decision).toBeUndefined()
     expect(out.hookSpecificOutput?.hookEventName).toBe("PostToolUseFailure")
-    expect(out.hookSpecificOutput?.additionalContext).toContain("src/gen.ts changed while your shell command ran")
+    // Context, not a block: it does not lead with why it blocks.
+    expect(out.hookSpecificOutput?.additionalContext).toContain("src/gen.ts changed while your shell command ran; these records apply")
+    expect(out.hookSpecificOutput?.additionalContext).not.toContain("haven't seen yet")
   })
 })

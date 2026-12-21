@@ -5,7 +5,8 @@ import type { PendingItem, SessionState } from "./state.ts"
 /**
  * Hook events an adapter handles. `subagent-start` orients a spawned subagent (no state is cleared); `pre-shell`
  * stores the time before a shell call; `post-failure` is a shell call that failed (Claude Code's
- * `PostToolUseFailure`), checked like `post-read`.
+ * `PostToolUseFailure`), checked like `post-read`; `shell-denied` is a shell call refused before it ran (Claude Code's
+ * `PermissionDenied`), whose stored time is dropped.
  */
 export type HookEvent =
   | "session-start"
@@ -14,6 +15,7 @@ export type HookEvent =
   | "pre-shell"
   | "post-read"
   | "post-failure"
+  | "shell-denied"
   | "pre-invocation"
   | "stop"
 export type DeliveryMode = "inline" | "deferred"
@@ -29,6 +31,16 @@ export interface HarnessContext {
   readonly delivery: DeliveryMode
   /** Rule folders the harness loads itself for a file opened whole. */
   readonly nativeRuleDirs: readonly string[]
+  /**
+   * The harness also loads those rule folders for a file a shell command showed as its one file (`cat`, `head`, or a
+   * `sed -n` line range, with no pipe or output redirect; `ParsedShellCommand.viewedWhole`).
+   */
+  readonly nativeRulesOnShellView: boolean
+  /**
+   * A record only a search's lines drew (by scope) is named, not summarised, and left unseen: a later read of a file
+   * under it, or its first edit, tells it. Off where the agent may never see the edit pause's reason.
+   */
+  readonly searchNamesOnly: boolean
   /** Most characters one hook output carries, below the harness's own cap on hook text. */
   readonly budget: number
 }
@@ -47,6 +59,10 @@ export interface BriefingInput {
   readonly isShell: boolean
   /** The files were seen in part (a shell read or a content search), not opened whole: scoped rules come compact. */
   readonly partial?: boolean
+  /** Of `files`, those only a content search printed lines of. */
+  readonly searchFiles?: readonly string[]
+  /** Of `files`, those a shell command showed as its one file (see `HarnessContext.nativeRulesOnShellView`). */
+  readonly viewedWhole?: readonly string[]
   readonly ctx: HarnessContext
 }
 
@@ -60,6 +76,8 @@ export interface BriefingRenderOptions {
   readonly rel?: string
   /** The agent's shown set before this output: once-per-agent guidance already in it is not repeated. */
   readonly shown?: ReadonlySet<string>
+  /** The items were queued by an earlier call and are told after an unrelated one: a read header says so. */
+  readonly earlier?: boolean
 }
 
 export interface BriefingSource {
@@ -69,6 +87,8 @@ export interface BriefingSource {
   render(items: readonly PendingItem[], ctx: HarnessContext, opts?: BriefingRenderOptions): string | null
   /** A short stand-in for an item whose rendering alone passes the whole budget (a rule's path, not its body). */
   compact?(item: PendingItem): PendingItem
+  /** Whether a shown-set key of this source stays through a compaction (what the harness restores itself). */
+  keepsAfterCompaction?(key: string): boolean
 }
 
 /**
@@ -232,7 +252,8 @@ export function deliver(
 
 /**
  * Drains `state.pending` in order under `budget` (less `reserve`): renders what fits, marks only that shown, and
- * leaves the rest queued, unmarked. Already-shown queued items are dropped. Returns the briefing or `null`.
+ * leaves the rest queued, unmarked. Already-shown queued items are dropped. Returns the briefing or `null`. On an
+ * inline harness the queue holds what earlier outputs could not fit, so its read headers say "files read earlier".
  */
 export function flush(
   state: SessionState,
@@ -248,10 +269,11 @@ export function flush(
     state.pending = []
     return null
   }
+  const earlier = ctx.delivery === "inline"
   const fitted = fitItems(
     queue,
     sources,
-    (items) => renderBriefing(items, sources, ctx, { shown }),
+    (items) => renderBriefing(items, sources, ctx, { shown, ...(earlier ? { earlier } : {}) }),
     budget.remaining - reserve,
     budget.total,
   )

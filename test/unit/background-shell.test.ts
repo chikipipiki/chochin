@@ -116,13 +116,13 @@ describe("background shell commands are checked at Stop (G3)", () => {
     expect(s.state().shell).toBeUndefined()
     expect(Object.keys(s.state().background ?? {})).toEqual(["bX"])
 
-    // The command writes after its PostToolUse; the first Stop after it ends tells the change and checks the file.
+    // The command writes after its PostToolUse; the first Stop after it ends checks the file, then tells the change.
     r.write("src/a.ts", LONG)
     const out = s.stop([])
     expect(out.decision).toBe("block")
+    expect(out.reason).toContain("src/a.ts:1")
     expect(out.reason).toContain("src/a.ts changed while your background shell command ran")
     expect(out.reason).toContain("a  [accepted]  Decision A")
-    expect(out.reason).toContain("src/a.ts:1")
     expect(s.state().files?.[r.root]).toEqual(["src/a.ts"])
   })
 
@@ -141,7 +141,7 @@ describe("background shell commands are checked at Stop (G3)", () => {
     expect(s.state().background).toBeUndefined()
   })
 
-  it("waits while the task is listed as running, then blocks once with the change", () => {
+  it("waits while the task is listed as running, then passes with the change queued for the next tool call", () => {
     const r = repo().write("docs/chochin/adr/a.md", record({ title: "Decision A" })).commit()
     const s = new Session(r)
     s.background("npm run gen", "tu-1", "bg1")
@@ -149,19 +149,18 @@ describe("background shell commands are checked at Stop (G3)", () => {
     expect(s.stop([running("bg1")])).toEqual({})
     expect(Object.keys(s.state().background ?? {})).toEqual(["bg1"])
 
-    const out = s.stop([])
-    expect(out.decision).toBe("block")
-    const lines = (out.reason ?? "").split("\n")
-    expect(lines[0]).toBe(
-      "src/gen.ts changed while your background shell command ran; these records apply (full record: read the file path shown or run `chochin show <slug>`):",
-    )
-    expect(out.reason).toContain("a  [accepted]  Decision A")
-    expect(lines.at(-1)).toBe("If your command did not change a file (another session or tool in this worktree did), say so in one line and carry on; otherwise check your change against these records.")
+    // No check line: the change alone does not block (a forced turn to tell it would save nothing).
+    expect(s.stop([])).toEqual({})
     expect(s.state().background).toBeUndefined()
     expect(s.state().files?.[r.root]).toEqual(["src/gen.ts"])
 
-    // Once per turn: the continued turn's Stop passes, and the next one has nothing new to say.
-    expect(s.stop([], true)).toEqual({})
+    const next = s.foreground("true", "tu-2", () => {}).hookSpecificOutput?.additionalContext ?? ""
+    const lines = next.split("\n")
+    expect(lines[0]).toBe(
+      "src/gen.ts changed while your background shell command ran; these records apply (full record: read the file path shown or run `chochin show <slug>`):",
+    )
+    expect(next).toContain("a  [accepted]  Decision A")
+    expect(lines.at(-1)).toBe("If your command did not change a file (another session or tool in this worktree did), say so in one line and carry on; otherwise check your change against these records.")
     expect(s.stop([])).toEqual({})
     // Shown: no pause on a later edit.
     expect(s.edit("src/gen.ts").hookSpecificOutput?.permissionDecision).toBeUndefined()
@@ -172,7 +171,10 @@ describe("background shell commands are checked at Stop (G3)", () => {
     const s = new Session(r)
     s.background("gen a", "tu-1", "bg1")
     r.write("src/a.ts", "x\n")
-    expect(s.stop([{ ...running("bg1"), status: "completed" }]).reason).toContain("src/a.ts changed while your background")
+    expect(s.stop([{ ...running("bg1"), status: "completed" }])).toEqual({})
+    expect(s.state().background).toBeUndefined()
+    const next = s.foreground("true", "tu-2", () => {}).hookSpecificOutput?.additionalContext
+    expect(next).toContain("src/a.ts changed while your background")
   })
 
   it("keeps a task when the Stop input has no background_tasks (unknown), and compares it once a list leaves it out", () => {
@@ -182,8 +184,9 @@ describe("background shell commands are checked at Stop (G3)", () => {
     expect(t.stop()).toEqual({})
     expect(Object.keys(t.state().background ?? {})).toEqual(["bg1"])
     t.r.write("src/b.ts", "x\n")
-    expect(t.stop([]).reason).toContain("src/b.ts changed while your background")
+    expect(t.stop([])).toEqual({})
     expect(t.state().files?.[t.r.root]).toEqual(["src/b.ts"])
+    expect(t.state().pending.map((p) => p.data.label)).toContain("src/b.ts")
   })
 
   it("a task that ends before a continuation Stop is noted at once and its message queued for the next read", () => {
@@ -225,7 +228,7 @@ describe("background shell commands are checked at Stop (G3)", () => {
     expect(s.state().files?.[r.root]).toEqual(["src/gen.ts", "src/theirs.ts"])
   })
 
-  it("puts the shell message before the checks' lines, under one budget; comment lines that don't fit wait", () => {
+  it("puts the checks' lines before the shell message, under one budget; records that don't fit wait in the queue", () => {
     const decision = `Decide it ${"with many words ".repeat(20)}now.`
     const r = repo()
     for (let i = 0; i < 40; i++) r.write(`docs/chochin/adr/r${i}.md`, record({ title: `Record ${i}`, decision }))
@@ -235,11 +238,12 @@ describe("background shell commands are checked at Stop (G3)", () => {
     r.write("src/gen.ts", LONG)
     const out = s.stop([])
     const reason = out.reason ?? ""
-    expect(reason.startsWith("src/gen.ts changed while your background shell command ran")).toBe(true)
+    // One forced turn: the comment line comes first, the shell message fills what is left.
+    expect(reason).toMatch(/^1 comment\(s\) longer than/)
+    expect(reason).toContain("src/gen.ts changed while your background shell command ran")
+    expect(reason.indexOf("comment(s) longer than")).toBeLessThan(reason.indexOf("changed while your background"))
     expect(reason.length).toBeLessThanOrEqual(9000)
-    // The shell message filled the budget: the comment is not flagged, so the next Stop lists it.
-    expect(reason).not.toContain("comment(s) longer than")
-    expect(s.state().flagged).toEqual([])
+    expect(s.state().flagged.length).toBe(1)
     // What did not fit waits in the queue, unmarked, and the next read flushes it.
     const told = Array.from({ length: 40 }, (_, i) => i).filter((i) => reason.includes(`Record ${i} `))
     expect(told.length).toBeGreaterThan(0)
@@ -249,14 +253,15 @@ describe("background shell commands are checked at Stop (G3)", () => {
     const later = Array.from({ length: 40 }, (_, i) => i).filter((i) => next.includes(`Record ${i} `))
     expect(later.length).toBeGreaterThan(0)
     expect(later.some((i) => told.includes(i))).toBe(false)
-    expect(s.stop([]).reason).toContain("1 comment(s) longer than")
+    // The comment was told once: the next Stop has nothing to block on.
+    expect(s.stop([])).toEqual({})
   })
 
   it("keeps foreground commands as they were: compared at PostToolUse", () => {
     const r = repo().write("docs/chochin/adr/a.md", record({ title: "Decision A" })).commit()
     const s = new Session(r)
     const out = s.foreground("gen", "tu-1", () => r.write("src/gen.ts", "x\n"))
-    expect(out.reason).toContain("src/gen.ts changed while your shell command ran")
+    expect(out.reason).toContain("apply to src/gen.ts, which changed while your shell command ran")
     expect(s.state().background).toBeUndefined()
   })
 
@@ -264,7 +269,7 @@ describe("background shell commands are checked at Stop (G3)", () => {
     const r = repo().write("docs/chochin/adr/a.md", record({ title: "Decision A" })).commit()
     const s = new Session(r)
     const out = s.background("gen", "tu-1", null, () => r.write("src/gen.ts", "x\n"))
-    expect(out.reason).toContain("src/gen.ts changed while your shell command ran")
+    expect(out.reason).toContain("apply to src/gen.ts, which changed while your shell command ran")
     expect(s.state().background).toBeUndefined()
   })
 
@@ -275,7 +280,8 @@ describe("background shell commands are checked at Stop (G3)", () => {
     expect(s.state("s1\0sub-1").shell).toBeUndefined()
     expect(Object.keys(s.state().background ?? {})).toEqual(["bg1"])
     r.write("src/gen.ts", "x\n")
-    expect(s.stop([]).reason).toContain("src/gen.ts changed while your background")
+    expect(s.stop([])).toEqual({})
+    expect(s.state().pending.map((p) => p.data.label)).toContain("src/gen.ts")
   })
 
   it("drops background snapshots after a day, even while listed as running", () => {

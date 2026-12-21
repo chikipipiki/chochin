@@ -159,8 +159,9 @@ describe("shell writes go through the edit check (H1, claude)", () => {
     )
     expect(out.decision).toBe("block")
     const lines = (out.reason ?? "").split("\n")
+    // It blocks because the agent has not seen these records: the lead says so.
     expect(lines[0]).toBe(
-      "src/service.cs changed while your shell command ran; these records apply (full record: read the file path shown or run `chochin show <slug>`):",
+      "Records you haven't seen yet apply to src/service.cs, which changed while your shell command ran (full record: read the file path shown or run `chochin show <slug>`):",
     )
     expect(out.reason).toContain("a  [accepted]  Decision A")
     expect(out.reason).toContain("docs/chochin/adr/a.md")
@@ -219,9 +220,9 @@ describe("shell writes go through the edit check (H1, claude)", () => {
     s.preShell("gen b", "tu-b")
     r.write("src/b/x.ts", "x\n")
     const b = s.postShell("gen b", "tu-b")
-    expect(b.reason).toContain("src/b/x.ts changed while your")
+    expect(b.reason).toContain("apply to src/b/x.ts, which changed while your")
     const a = s.postShell("gen a", "tu-a")
-    expect(a.reason).toContain("src/a/x.ts, src/b/x.ts changed while your")
+    expect(a.reason).toContain("apply to src/a/x.ts, src/b/x.ts, which changed while your")
     expect(a.reason).toContain("a  [accepted]")
     expect(a.reason).not.toContain("b  [accepted]")
   })
@@ -288,17 +289,21 @@ describe("a command that writes and commits is still checked", () => {
     const out = s.shell("python fix.py && git commit -am x", () => {
       r.write("src/service.cs", "class Svc {}\n").commit("x")
     })
-    expect(out.reason).toContain("src/service.cs changed while your shell command ran")
+    expect(out.reason).toContain("apply to src/service.cs, which changed while your shell command ran")
     expect(out.reason).toContain("Decision A")
     expect(s.state().files?.[r.root]).toEqual(["src/service.cs"])
   })
 
-  it("Stop does the same for a background command that committed", () => {
+  it("Stop does the same for a background command that committed, told at the next tool call", () => {
     const r = repo().write("docs/chochin/adr/a.md", record({ title: "Decision A" })).commit()
     const s = new Session(r)
     s.background("gen && git commit -am gen", "tu-1", "bg1")
     r.write("src/service.cs", "class Svc {}\n").commit("gen")
-    expect(s.stop([]).reason).toContain("src/service.cs changed while your background shell command ran")
+    expect(s.stop([])).toEqual({})
+    expect(s.state().files?.[r.root]).toEqual(["src/service.cs"])
+    expect(context(s.shell("true", () => {}, "tu-2"))).toContain(
+      "src/service.cs changed while your background shell command ran",
+    )
   })
 
   it("a checkout or fast-forward counts the files it wrote, not the ones it deleted", () => {
@@ -309,7 +314,7 @@ describe("a command that writes and commits is still checked", () => {
     r.write("src/main2.ts", "m\n").commit("main2")
     const s = new Session(r)
     const out = s.shell("git checkout side", () => r.git("checkout", "-q", "side"), "tu-1")
-    expect(out.reason).toContain("src/side.ts changed while your shell command ran")
+    expect(out.reason).toContain("apply to src/side.ts, which changed while your shell command ran")
     expect(s.state().files?.[r.root]).toEqual(["src/side.ts"])
 
     r.git("checkout", "-q", "-b", "ahead")
@@ -348,13 +353,15 @@ describe("a mixed shell change keeps the other files' reminders", () => {
     expect(s.edit("src/a/x.ts")).toEqual({})
   })
 
-  it("Stop after a background command: the reminder follows the message in the reason", () => {
+  it("Stop after a background command: queued, the reminder follows the message at the next tool call", () => {
     const { r, s } = mixed()
     s.background("fix", "tu-1", "bg1")
     r.write("src/a/x.ts", "A\n")
     r.write("src/b/y.ts", "B\n")
-    const reason = s.stop([]).reason ?? ""
+    expect(s.stop([])).toEqual({})
+    const reason = context(s.shell("true", () => {}, "tu-2"))
     expect(reason).toContain("src/a/x.ts, src/b/y.ts changed while your background shell command ran")
+    expect(reason.indexOf("changed while")).toBeLessThan(reason.indexOf("Writing src/b/y.ts"))
     expect(reason).toContain("rec-a")
     expect(reason).toContain("Writing src/b/y.ts: records in force: rec-b (Rule B).")
     expect(s.edit("src/b/y.ts")).toEqual({})
@@ -394,7 +401,9 @@ describe("shell writes (H1, agy deferred)", () => {
     const raw = agy(dir, "pre-invocation", { conversationId: "c1" })
     const text = (JSON.parse(raw) as { injectSteps: Array<{ systemMessage: { systemMessage: string } }> })
       .injectSteps[0].systemMessage.systemMessage
-    expect(text).toContain("src/service.cs changed while your shell command ran")
+    // Queued for agy's next turn, not a block: it does not lead with why it blocks.
+    expect(text).toContain("src/service.cs changed while your shell command ran; these records apply")
+    expect(text).not.toContain("haven't seen yet")
     expect(text).toContain("a  [accepted]  Decision A")
     expect(agy(dir, "pre-invocation", { conversationId: "c1" })).toBe("{}")
   })
@@ -525,6 +534,24 @@ describe("first-write reminder (I2)", () => {
     expect(JSON.parse(out)).toEqual({ decision: "allow" })
     expect(agy.handle("pre-invocation", base)).toContain("Writing src/service.cs: records in force: a (Decision A).")
   })
+
+  it("agy counts the records named earlier too", () => {
+    const r = repo()
+      .write("docs/chochin/adr/a.md", record({ title: "Decision A" }))
+      .write("docs/chochin/adr/b.md", record({ title: "Rule B", scope: ["src/b/**"] }))
+      .write("src/f.ts", "f\n")
+      .write("src/b/x.ts", "x\n")
+    const agy = new AgyAdapter({ stateDir: stateDir(), bundle: BUNDLE_PATH })
+    const base = { conversationId: "c4", workspacePaths: [r.root] }
+    const write = (rel: string): string => {
+      agy.handle("post-read", { ...base, toolCall: { name: "read_file", args: { Path: join(r.root, rel) } } })
+      agy.handle("pre-invocation", base)
+      agy.handle("pre-edit", { ...base, toolCall: { name: "edit_file", args: { Path: join(r.root, rel) } } })
+      return agy.handle("pre-invocation", base)
+    }
+    expect(write("src/f.ts")).toContain("Writing src/f.ts: records in force: a (Decision A).")
+    expect(write("src/b/x.ts")).toContain("Writing src/b/x.ts: records in force: b (Rule B) (+1 named earlier).")
+  })
 })
 
 describe("first-write reminder names each record once per agent", () => {
@@ -545,7 +572,7 @@ describe("first-write reminder names each record once per agent", () => {
     expect(files.map((f) => s.edit(f))).toEqual(Array(10).fill({}))
   })
 
-  it("names only the new record on a later file", () => {
+  it("names only the new record on a later file, counting those named earlier; a file with none new gets no line", () => {
     const r = repo()
       .write("docs/chochin/adr/a.md", record({ title: "Decision A" }))
       .write("docs/chochin/adr/b.md", record({ title: "Rule B", scope: ["src/b/**"] }))
@@ -555,8 +582,9 @@ describe("first-write reminder names each record once per agent", () => {
     const s = new Session(r)
     s.read("src/b/x.ts")
     expect(s.edit("src/f.ts").hookSpecificOutput?.additionalContext).toBe("Writing src/f.ts: records in force: a (Decision A).")
+    // a applies too: the count keeps the short list from reading as all that applies.
     expect(s.edit("src/b/x.ts").hookSpecificOutput?.additionalContext).toBe(
-      "Writing src/b/x.ts: records in force: b (Rule B).",
+      "Writing src/b/x.ts: records in force: b (Rule B) (+1 named earlier).",
     )
     expect(s.edit("src/b/y.ts")).toEqual({})
   })

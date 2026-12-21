@@ -107,7 +107,7 @@ describe("claude shell writes (subprocess)", () => {
     r.write("src/service.cs", "changed\n")
     const out = JSON.parse(hook("post-read", "claude", call, dir)) as { decision?: string; reason?: string }
     expect(out.decision).toBe("block")
-    expect(out.reason).toContain("src/service.cs changed while your shell command ran")
+    expect(out.reason).toContain("apply to src/service.cs, which changed while your shell command ran")
     expect(out.reason).toContain("a  [accepted]  Decision A")
   })
 
@@ -132,7 +132,7 @@ describe("claude shell writes (subprocess)", () => {
 })
 
 describe("claude shell writes: background, commits, mixed changes, other repos (subprocess)", () => {
-  it("a background Bash command is compared at the first Stop after it ends", () => {
+  it("a background Bash command is compared at the first Stop after it ends, and told at the next tool call", () => {
     const r = repo().write("docs/chochin/adr/a.md", record({ title: "Decision A" })).commit()
     const dir = tempDir()
     const session = `t-${Date.now()}`
@@ -148,10 +148,13 @@ describe("claude shell writes: background, commits, mixed changes, other repos (
     r.write("src/gen.ts", "x\n")
     const task = { id: "bg1", type: "shell", status: "running", command: "npm run gen" }
     expect(hook("stop", "claude", { session_id: session, cwd: r.root, background_tasks: [task] }, dir)).toBe("")
-    const out = claude("stop", { session_id: session, cwd: r.root, background_tasks: [] }, dir)
-    expect(out.decision).toBe("block")
-    expect(out.reason).toContain("src/gen.ts changed while your background shell command ran")
-    expect(out.reason).toContain("Decision A")
+    expect(hook("stop", "claude", { session_id: session, cwd: r.root, background_tasks: [] }, dir)).toBe("")
+    const next = { ...call, tool_use_id: "b2", tool_input: { command: "true" } }
+    expect(hook("pre-shell", "claude", next, dir)).toBe("")
+    const out = claude("post-read", { ...next, tool_response: { stdout: "" } }, dir)
+    expect(out.decision).toBeUndefined()
+    expect(out.hookSpecificOutput?.additionalContext).toContain("src/gen.ts changed while your background shell command ran")
+    expect(out.hookSpecificOutput?.additionalContext).toContain("Decision A")
   })
 
   it("a command that commits its change still gets the shell-change block", () => {
@@ -168,7 +171,7 @@ describe("claude shell writes: background, commits, mixed changes, other repos (
     r.write("src/service.cs", "class Svc {}\n").commit("x")
     const out = claude("post-read", call, dir)
     expect(out.decision).toBe("block")
-    expect(out.reason).toContain("src/service.cs changed while your shell command ran")
+    expect(out.reason).toContain("apply to src/service.cs, which changed while your shell command ran")
   })
 
   it("a mixed shell change blocks with the unseen record and reminds the other file in the context", () => {

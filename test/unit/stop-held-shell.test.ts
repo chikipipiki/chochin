@@ -36,7 +36,7 @@ interface Out {
 }
 
 describe("a cancelled shell call (no post hook) on Claude Code", () => {
-  it("is compared at the next Stop: the shell-change message, and its file's comments checked", () => {
+  it("is compared at the next Stop: its file's comments checked first, then the shell-change message", () => {
     const r = libRepo()
     const dir = stateDir()
     const run = (event: "pre-shell" | "post-read" | "pre-edit" | "stop", input: ClaudeHookInput): Out => {
@@ -60,10 +60,56 @@ describe("a cancelled shell call (no post hook) on Claude Code", () => {
     expect(stop.reason).not.toContain("background")
     expect(stop.reason).toContain("Rec Lib")
     expect(stop.reason).toContain("lib/c.ts:1")
+    expect(stop.reason).toMatch(/^1 comment\(s\) longer than/)
+    expect(stop.reason?.indexOf("lib/c.ts:1")).toBeLessThan(stop.reason?.indexOf("changed while your shell command ran") ?? 0)
     expect(new FileSessionStore(dir).read("s").shell).toBeUndefined()
     // Told: no pause on a later edit, and the same Stop is not repeated.
     expect(run("pre-edit", { ...base, tool_name: "Edit", tool_input: { file_path: join(r.root, "lib/c.ts") } })
       .hookSpecificOutput?.permissionDecision).toBeUndefined()
+  })
+})
+
+describe("a cancelled shell call whose change gives the checks nothing to say", () => {
+  it("does not block the Stop: the message is queued for the next tool call, and the file is still the session's", () => {
+    const r = libRepo()
+    const dir = stateDir()
+    const run = (event: "pre-shell" | "post-read" | "stop", input: ClaudeHookInput): Out => {
+      const raw = new ClaudeAdapter({ stateDir: dir, platform: "darwin", env: {} }).handle(event, input)
+      return raw ? (JSON.parse(raw) as Out) : {}
+    }
+    const base = { session_id: "s", cwd: r.root }
+    const bash = (id: string, command: string) => ({ ...base, tool_name: "Bash", tool_use_id: id, tool_input: { command } })
+    run("pre-shell", bash("t1", "npx codemod --write lib"))
+    pastClockSlack()
+    r.write("lib/c.ts", "export const c = 2\n")
+
+    expect(run("stop", { ...base, background_tasks: [] })).toEqual({})
+    expect(new FileSessionStore(dir).read("s").files?.[r.root]).toEqual(["lib/c.ts"])
+    pastClockSlack()
+    run("pre-shell", bash("t2", "ls"))
+    const next = run("post-read", { ...bash("t2", "ls"), tool_response: { stdout: "lib\n" } })
+    expect(next.decision).toBeUndefined()
+    expect(next.hookSpecificOutput?.additionalContext).toContain("lib/c.ts changed while your shell command ran")
+    expect(next.hookSpecificOutput?.additionalContext).toContain("Rec Lib")
+  })
+
+  it("a compaction between the Stop and the next tool call keeps the queued message: it was never shown", () => {
+    const r = libRepo().write("other/b.ts", "x\n").commit()
+    const dir = stateDir()
+    const run = (event: "pre-shell" | "post-read" | "pre-edit" | "stop" | "session-start", input: ClaudeHookInput): Out => {
+      const raw = new ClaudeAdapter({ stateDir: dir, platform: "darwin", env: {} }).handle(event, input)
+      return raw ? (JSON.parse(raw) as Out) : {}
+    }
+    const base = { session_id: "s", cwd: r.root }
+    run("pre-shell", { ...base, tool_name: "Bash", tool_use_id: "t1", tool_input: { command: "python3 gen.py" } })
+    pastClockSlack()
+    r.write("lib/c.ts", "export const c = 2\n")
+
+    expect(run("stop", { ...base, background_tasks: [] })).toEqual({})
+    run("session-start", { ...base, source: "compact" })
+    const next = run("post-read", { ...base, tool_name: "Read", tool_input: { file_path: join(r.root, "other/b.ts") } })
+    expect(next.hookSpecificOutput?.additionalContext).toContain("lib/c.ts changed while your shell command ran")
+    expect(next.hookSpecificOutput?.additionalContext).toContain("Rec Lib")
   })
 })
 
@@ -143,11 +189,63 @@ describe("a Monitor command on Claude Code", () => {
   })
 })
 
+describe("a shell call auto mode denied on Claude Code (PermissionDenied)", () => {
+  // The command never ran: its start time is dropped uncompared, so a change made meanwhile (another session's) is not
+  // charged to it at Stop. A denial at the permission dialog sends no event and stays compared at Stop (above).
+  const setup = () => {
+    const r = libRepo()
+    const dir = stateDir()
+    const run = (event: "pre-shell" | "shell-denied" | "stop", input: ClaudeHookInput): string =>
+      new ClaudeAdapter({ stateDir: dir, platform: "darwin", env: {} }).handle(event, input)
+    const base = { session_id: "s", cwd: r.root }
+    const bash = (id: string) => ({ ...base, tool_name: "Bash", tool_use_id: id, tool_input: { command: "rm -rf lib/build" } })
+    return { r, dir, run, base, bash }
+  }
+
+  it("drops the held start time: nothing is told at Stop", () => {
+    const { r, dir, run, base, bash } = setup()
+    run("pre-shell", bash("t1"))
+    expect(Object.keys(new FileSessionStore(dir).read("s").shell ?? {})).toEqual(["t1"])
+    expect(run("shell-denied", { ...bash("t1"), reason: "[Irreversible Local Destruction]" })).toBe("")
+    expect(new FileSessionStore(dir).read("s").shell).toBeUndefined()
+    pastClockSlack()
+    r.write("lib/c.ts", LONG)
+    expect(run("stop", { ...base, prompt_id: "p1", background_tasks: [] })).toBe("")
+  })
+
+  it("drops only that call's time; another held call is still compared at Stop", () => {
+    const { r, dir, run, base, bash } = setup()
+    run("pre-shell", bash("t1"))
+    run("pre-shell", bash("t2"))
+    run("shell-denied", { ...bash("t2"), reason: "[Destructive or Unwanted Actions]" })
+    expect(Object.keys(new FileSessionStore(dir).read("s").shell ?? {})).toEqual(["t1"])
+    // No tool_use_id, or one never held: nothing changes.
+    expect(run("shell-denied", { ...base, tool_name: "Bash" })).toBe("")
+    expect(run("shell-denied", bash("t9"))).toBe("")
+    expect(Object.keys(new FileSessionStore(dir).read("s").shell ?? {})).toEqual(["t1"])
+    pastClockSlack()
+    r.write("lib/c.ts", LONG)
+    const stop = JSON.parse(run("stop", { ...base, prompt_id: "p1", background_tasks: [] })) as Out
+    expect(stop.decision).toBe("block")
+    expect(stop.reason).toContain("lib/c.ts changed while your shell command ran")
+  })
+
+  it("agy has no such event: shell-denied is a no-op there and the held call stays", () => {
+    const { r, dir } = setup()
+    const agy = new AgyAdapter({ stateDir: dir, bundle: BUNDLE_PATH })
+    const base = { conversationId: "c", workspacePaths: [r.root], cwd: r.root }
+    const toolCall = { id: "d1", name: "run_command", args: { CommandLine: "rm -rf lib/build" } }
+    agy.handle("pre-shell", { ...base, toolCall })
+    expect(agy.handle("shell-denied", { ...base, toolCall })).toBe("{}")
+    expect(Object.keys(new FileSessionStore(dir).read("c").shell ?? {})).toEqual(["id:d1"])
+  })
+})
+
 describe("held foreground calls on agy", () => {
   const agy = (dir: string, event: "pre-shell" | "stop" | "pre-invocation", input: AgyHookInput): Record<string, unknown> =>
     JSON.parse(new AgyAdapter({ stateDir: dir, bundle: BUNDLE_PATH }).handle(event, input)) as Record<string, unknown>
 
-  it("are kept while fullyIdle is false (the command may still run), and compared at an idle Stop", () => {
+  it("are kept while fullyIdle is false (the command may still run), and compared at an idle Stop, told next turn", () => {
     const r = libRepo()
     const dir = stateDir()
     const base = { conversationId: "c", workspacePaths: [r.root], cwd: r.root }
@@ -159,10 +257,12 @@ describe("held foreground calls on agy", () => {
     expect(busy).toEqual({ decision: "allow" })
     expect(Object.keys(new FileSessionStore(dir).read("c").shell ?? {})).toEqual(["id:d1"])
 
+    // The change alone does not continue the turn: it is queued for agy's next PreInvocation.
     const idle = agy(dir, "stop", { ...base, terminationReason: "NO_TOOL_CALL", fullyIdle: true, lastUserInput: "b" })
-    expect(idle.decision).toBe("continue")
-    expect(String(idle.reason)).toContain("lib/c.ts changed while your shell command ran")
+    expect(idle).toEqual({ decision: "allow" })
     expect(new FileSessionStore(dir).read("c").shell).toBeUndefined()
+    expect(new FileSessionStore(dir).read("c").files?.[r.root]).toEqual(["lib/c.ts"])
+    expect(JSON.stringify(agy(dir, "pre-invocation", base))).toContain("lib/c.ts changed while your shell command ran")
   })
 
   it("found at a Stop that may not block (no handover) are queued for the next turn", () => {

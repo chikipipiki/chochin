@@ -7,8 +7,8 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { afterEach, describe, expect, it } from "vitest"
 import { AgyAdapter, agyShellOutput } from "../../src/hooks/adapters/agy.ts"
-import { ClaudeAdapter } from "../../src/hooks/adapters/claude.ts"
-import { parseShellCommand } from "../../src/hooks/shell.ts"
+import { ClaudeAdapter, failedShellOutput } from "../../src/hooks/adapters/claude.ts"
+import { onlyShellErrors, parseShellCommand } from "../../src/hooks/shell.ts"
 import { BUNDLE_PATH, makeRepo, pastClockSlack, record, type RepoFixture } from "../fixture.ts"
 
 const cleanups: Array<() => void> = []
@@ -100,7 +100,7 @@ describe("parseShellCommand: a search over several files reads the files its out
     )
   })
 
-  it("one named file: grep prints no path, so it is the read when anything was printed", () => {
+  it("one named file: grep prints no path, so it is the read when it printed a line that is not an error", () => {
     const r = modules()
     const command = "grep -n useAuth src/auth/index.ts"
     expect(parseShellCommand(command, r.root, { stdout: "1:export function useAuth() {}\n" }).files).toEqual(
@@ -108,6 +108,18 @@ describe("parseShellCommand: a search over several files reads the files its out
     )
     expect(parseShellCommand(command, r.root, { stdout: "" }).files).toEqual([])
     expect(parseShellCommand(command, r.root).files).toEqual(abs(r, "src/auth/index.ts"))
+  })
+
+  it.each([
+    "grep: src/auth/index.ts: Permission denied\n",
+    "grep: src/nope.ts: No such file or directory\n",
+    "rg: src/nope.ts: No such file or directory (os error 2)\n",
+    "wc: src/nope.ts: No such file or directory\n(eval):1: command not found: nope\n",
+  ])("one named file: an error alone prints none of it (%j)", (out) => {
+    const r = modules()
+    expect(parseShellCommand("grep -n useAuth src/auth/index.ts && wc -l src/nope.ts", r.root, { stdout: out }).files).toEqual(
+      [],
+    )
   })
 
   it.each([
@@ -133,6 +145,118 @@ describe("parseShellCommand: a search over several files reads the files its out
     expect(parseShellCommand(command, r.root, { stdout: run(r, command) }).files).toEqual(
       abs(r, "src/auth/index.ts", "src/billing/index.ts", "src/cart/index.ts"),
     )
+  })
+})
+
+describe("output that is only shell errors counts as nothing printed", () => {
+  // zsh aborts the command an unmatched glob is in, printing only its own error; `src/a*/index.ts` expands to one file.
+  const ABORTED = 'grep -rln "useAuth" src --include=*.cs; grep -rn useAuth src/a*/index.ts | head'
+  const ZSH_NOMATCH = "(eval):1: no matches found: --include=*.cs\n"
+
+  it.each([
+    ZSH_NOMATCH,
+    "zsh:1: no matches found: --include=*.cs",
+    "zsh: command not found: nope\n",
+    "bash: line 1: nope: command not found\n",
+    "-bash: nope: command not found\n",
+    "sh: 1: Syntax error: \"(\" unexpected\n",
+    "(eval):1: parse error near `)'\n\n",
+    "bash: src/nope.sh: No such file or directory\n",
+  ])("%j", (out) => {
+    expect(onlyShellErrors(out)).toBe(true)
+  })
+
+  it.each(["", "\n", "1:export function useAuth() {}\n(eval):1: command not found: nope\n", "grep: x: No such file or directory\n", "shoes: none\n"])(
+    "not only shell errors: %j",
+    (out) => {
+      expect(onlyShellErrors(out)).toBe(false)
+    },
+  )
+
+  it("an aborted line reads nothing from any segment: the one-file search, a cat, a chochin show", () => {
+    const r = modules()
+    expect(parseShellCommand(ABORTED, r.root, { stdout: ZSH_NOMATCH }).files).toEqual([])
+    const parsed = parseShellCommand("cat src/auth/index.ts; chochin show rec-auth; nope", r.root, {
+      stdout: "zsh: command not found: nope\n",
+    })
+    expect(parsed.files).toEqual([])
+    expect(parsed.wholeFiles.size).toBe(0)
+    expect(parsed.knownSlugsByRoot.size).toBe(0)
+    // Unknown output: the arguments, as before.
+    expect(parseShellCommand(ABORTED, r.root).files).toEqual(abs(r, "src/auth/index.ts"))
+  })
+
+  it("a shell error beside real output leaves the reads", () => {
+    const r = modules()
+    const out = "1:export function useAuth() {}\n(eval):1: command not found: nope\n"
+    expect(parseShellCommand("grep -n useAuth src/auth/index.ts; nope", r.root, { stdout: out }).files).toEqual(
+      abs(r, "src/auth/index.ts"),
+    )
+    expect(parseShellCommand("cat src/cart/index.ts; nope", r.root, { stdout: `export const cart = 1\n${out}` }).files).toEqual(
+      abs(r, "src/cart/index.ts"),
+    )
+  })
+
+  it("Claude Code: PostToolUse whose stdout is zsh's glob error briefs nothing", () => {
+    const r = modules()
+    expect(claudePost(r, ABORTED, { stdout: ZSH_NOMATCH, stderr: "" })).toBe("")
+  })
+
+  it("agy: a run_command result that is only a shell error briefs nothing", () => {
+    const r = modules()
+    const agy = new AgyAdapter({ stateDir: stateDir(), bundle: BUNDLE_PATH })
+    const base = { conversationId: "c1", workspacePaths: [r.root], cwd: r.root }
+    const toolCall = { id: "x1", name: "run_command", args: { CommandLine: ABORTED } }
+    agy.handle("pre-shell", { ...base, toolCall })
+    agy.handle("post-read", { ...base, toolCall, result: `Command exited with code 1.\n\nCommand output:\n${ZSH_NOMATCH}`, error: "" })
+    expect(agy.handle("pre-invocation", base)).toBe("{}")
+  })
+})
+
+describe("Claude Code: a failed call's output is its PostToolUseFailure `error` after the exit-code line", () => {
+  it.each([
+    [{ error: "Exit code 1\nsrc/a.ts:1:x\nwc: nope: No such file or directory" }, "src/a.ts:1:x\nwc: nope: No such file or directory"],
+    [{ error: "Exit code 1\r\nx\r\n" }, "x\r\n"],
+    [{ error: "Exit code 1" }, ""],
+    [{ error: "Exit code 2\n" }, ""],
+    [{ error: "Exit code 1\nsrc/a.ts:1:x", is_interrupt: true }, ""],
+    [{ error: "Exit code 143\nsrc/a.ts:1:x\nCommand timed out after 2m 0s" }, ""],
+    [{ error: "spawn /bin/zsh ENOENT" }, ""],
+    [{}, ""],
+  ])("%j gives %j", (input, out) => {
+    expect(failedShellOutput(input)).toBe(out)
+  })
+
+  function failure(r: RepoFixture, command: string, error: string, extra: Record<string, unknown> = {}): string {
+    const adapter = new ClaudeAdapter({ stateDir: stateDir() })
+    const base = { session_id: "s1", cwd: r.root, tool_name: "Bash", tool_use_id: "t1", tool_input: { command } }
+    adapter.handle("pre-shell", base)
+    return context(adapter.handle("post-failure", { ...base, error, ...extra }))
+  }
+
+  it("an && chain that failed after a search briefs the files the search printed", () => {
+    const r = modules()
+    const command = "grep -n useAuth src/*/index.ts && wc -l src/nope.ts"
+    const error = "Exit code 1\nsrc/auth/index.ts:1:export function useAuth() {}\nwc: src/nope.ts: No such file or directory\n"
+    expect(briefed(failure(r, command, error))).toEqual(["auth"])
+  })
+
+  it("a one-file search in a failed chain is the read only when it printed a line that is not an error", () => {
+    const r = modules()
+    const command = "grep -n useAuth src/auth/index.ts && wc -l src/nope.ts"
+    expect(briefed(failure(r, command, "Exit code 1\n1:export function useAuth() {}\nwc: src/nope.ts: No such file or directory"))).toEqual(
+      ["auth"],
+    )
+    expect(failure(r, command, "Exit code 1\nwc: src/nope.ts: No such file or directory")).toBe("")
+  })
+
+  it("an interrupted or timed-out call, or one with no exit-code line, reads nothing from its error", () => {
+    const r = modules()
+    const command = "grep -n useAuth src/*/index.ts"
+    const lines = "src/auth/index.ts:1:export function useAuth() {}\n"
+    expect(failure(r, command, `Exit code 1\n${lines}`, { is_interrupt: true })).toBe("")
+    expect(failure(r, command, `Exit code 143\n${lines}Command timed out after 2m 0s\n`)).toBe("")
+    expect(failure(r, command, lines)).toBe("")
   })
 })
 

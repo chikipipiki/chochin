@@ -50,7 +50,8 @@ export interface SessionState {
 export interface ISessionStore {
   read(scopeKey: string | null | undefined): SessionState
   update<T>(scopeKey: string | null | undefined, fn: (state: SessionState) => T): T
-  clearAgent(agentKey: string | null | undefined): void
+  /** Clears an agent's shown set (but the keys `keep` names), as after a compaction; its queue stays. */
+  clearAgent(agentKey: string | null | undefined, keep?: (key: string) => boolean): void
 }
 
 const LOCK_RETRY_MS = 5
@@ -260,12 +261,12 @@ export class FileSessionStore implements ISessionStore {
     }
   }
 
-  clearAgent(agentKey: string | null | undefined): void {
+  clearAgent(agentKey: string | null | undefined, keep?: (key: string) => boolean): void {
     if (!agentKey) return
-    // Held shell start times stay: a compaction says nothing about the files a cut-off command changed.
+    // Held shell start times stay: a compaction says nothing about the files a cut-off command changed. The queue stays
+    // too: its items were never shown, so the compaction took none of them from the agent.
     this.update(agentKey, (state) => {
-      state.shown = []
-      state.pending = []
+      state.shown = keep ? state.shown.filter(keep) : []
     })
   }
 }

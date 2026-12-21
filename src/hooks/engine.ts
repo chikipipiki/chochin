@@ -2,8 +2,8 @@
 import { createHash } from "node:crypto"
 import { existsSync } from "node:fs"
 import { join } from "node:path"
-import { CONFIG_FILE, DEFAULT_RECORDS, findRoot, locate, readConfig } from "../core/config.ts"
-import { git } from "../core/git.ts"
+import { BRIEFING_DEFAULTS, CONFIG_FILE, DEFAULT_RECORDS, findRoot, locate, readConfig } from "../core/config.ts"
+import { git, ignoredPaths } from "../core/git.ts"
 import { readCommands } from "../core/usage.ts"
 import { applicableTo } from "../records/match.ts"
 import { RecordRepository } from "../records/repository.ts"
@@ -93,9 +93,16 @@ export interface PreShellParams {
   cwd?: string
 }
 
+export interface DeniedShellParams {
+  scope: SessionScope
+  toolUseId: string | null
+}
+
 export interface PostShellParams {
   scope: SessionScope
   toolUseId: string | null
+  /** The harness turns the returned `block` into a blocking message for this call: its header says why it blocks. */
+  blocks?: boolean
   /** The hook output's budget, shared with the read briefing that follows in the same output. */
   budget?: Budget
 }
@@ -125,6 +132,8 @@ export interface ShellCallParams {
   output?: string
   /** The command failed (it exited non-zero, or the harness reports an error): no record it names is marked known. */
   failed?: boolean
+  /** The harness turns the returned `block` into a blocking message for this call (see `PostShellParams.blocks`). */
+  blocks?: boolean
   /** An unquoted `**\/` spans directories in the agent's shell (zsh). */
   globstar?: boolean
   /** The base directory for relative paths, from the harness; left out, a relative path names nothing. */
@@ -189,7 +198,7 @@ const MAX_BACKGROUND = 32
 const MAX_LISTED_FILES = 10
 
 /**
- * Renders engine-made notes (first-write reminders, shell-change messages) as their text; never collects.
+ * Renders engine-made notes (first-write reminders, mass-change lines) as their text; never collects.
  * Registered after the caller's sources so queued notes flush on deferred harnesses too.
  */
 class NoteSource implements BriefingSource {
@@ -202,20 +211,28 @@ class NoteSource implements BriefingSource {
 
   /**
    * A reminder names only the records not yet named for this agent (`opts.shown`) or by an earlier note in the same
-   * output; one left with none renders nothing.
+   * output, and counts the others; one left with none to name renders nothing.
    */
   render(items: readonly PendingItem[], _ctx?: HarnessContext, opts: BriefingRenderOptions = {}): string | null {
     const told = new Set(opts.shown ?? [])
     const lines: string[] = []
     for (const item of items) {
-      const { rel, names } = item.data
+      const { rel, names, line } = item.data
+      if (typeof line === "string") {
+        lines.push(line)
+        continue
+      }
       if (typeof rel !== "string" || !Array.isArray(names)) continue
-      const fresh = names.filter(
-        (n): n is Named =>
-          n !== null && typeof n === "object" && typeof n.mark === "string" && typeof n.name === "string" && !told.has(n.mark),
+      const all = names.filter(
+        (n): n is Named => n !== null && typeof n === "object" && typeof n.mark === "string" && typeof n.name === "string",
       )
-      fresh.forEach((n) => told.add(n.mark))
-      if (fresh.length > 0) lines.push(`Writing ${rel}: records in force: ${fresh.map((n) => n.name).join(", ")}.`)
+      const fresh = all.filter((n) => !told.has(n.mark))
+      all.forEach((n) => told.add(n.mark))
+      if (fresh.length === 0) continue
+      // CHOCHIN briefed-in-proportion-within-a-budget: the count keeps a short list from reading as all that applies.
+      const earlier = all.length - fresh.length
+      const more = earlier > 0 ? ` (+${earlier} named earlier)` : ""
+      lines.push(`Writing ${rel}: records in force: ${fresh.map((n) => n.name).join(", ")}${more}.`)
     }
     return lines.length > 0 ? lines.join("\n") : null
   }
@@ -232,7 +249,10 @@ function namedKey(root: string, slug: string): string {
   return seen(root, `named:${slug}`)
 }
 
-/** The first-write reminder for `rel` (write key `key`), naming `names`; their marks are set when it renders. */
+/**
+ * The first-write reminder for `rel` (write key `key`) over every record in force, `names`: it names those not yet
+ * named and counts the rest; their marks are set when it renders.
+ */
 function reminderNote(key: string, rel: string, names: readonly Named[]): PendingItem {
   return {
     sourceId: NOTES_SOURCE_ID,
@@ -240,6 +260,12 @@ function reminderNote(key: string, rel: string, names: readonly Named[]): Pendin
     marks: names.map((n) => n.mark),
     data: { rel, names: names.map((n) => ({ mark: n.mark, name: n.name })) },
   }
+}
+
+/** A queued mass-change line (see `massChange`); `id` names the comparison it came from, so each line is told once. */
+function massChangeNote(byRoot: ReadonlyMap<string, readonly string[]>, id: string, line: string): PendingItem {
+  const [root] = byRoot.keys()
+  return { sourceId: NOTES_SOURCE_ID, keys: [seen(root, `mass:${id}`)], data: { line } }
 }
 
 function asItem(raw: unknown): PendingItem | null {
@@ -259,9 +285,13 @@ function asItem(raw: unknown): PendingItem | null {
 
 /**
  * An edit-source item told as part of a shell-change message for the files in `label` (changed by a command that ran
- * in the background when `background`); same keys as the item.
+ * in the background when `background`; told as a blocking message when `blocking`); same keys as the item.
  */
-function shellChange(item: PendingItem, label: string, background = false): PendingItem {
+function shellChange(
+  item: PendingItem,
+  label: string,
+  { background = false, blocking = false }: { background?: boolean; blocking?: boolean } = {},
+): PendingItem {
   return {
     sourceId: SHELL_SOURCE_ID,
     keys: item.keys,
@@ -269,6 +299,7 @@ function shellChange(item: PendingItem, label: string, background = false): Pend
     data: {
       label,
       ...(background ? { background: true } : {}),
+      ...(blocking ? { blocking: true } : {}),
       item: { sourceId: item.sourceId, keys: [...item.keys], ...(item.marks ? { marks: [...item.marks] } : {}), data: item.data },
     },
   }
@@ -293,22 +324,23 @@ class ShellChangeSource implements BriefingSource {
   }
 
   render(items: readonly PendingItem[], ctx: HarnessContext, opts: BriefingRenderOptions = {}): string | null {
-    const byLabel = new Map<string, { label: string; background: boolean; inner: PendingItem[] }>()
+    const byLabel = new Map<string, { label: string; background: boolean; blocking: boolean; inner: PendingItem[] }>()
     for (const item of items) {
       const inner = asItem(item.data.item)
       if (!inner) continue
       const label = typeof item.data.label === "string" ? item.data.label : "files"
       const background = item.data.background === true
-      const key = `${background ? "bg" : "fg"}\0${label}`
-      const group = byLabel.get(key) ?? { label, background, inner: [] }
+      const blocking = item.data.blocking === true
+      const key = `${background ? "bg" : "fg"}${blocking ? "!" : ""}\0${label}`
+      const group = byLabel.get(key) ?? { label, background, blocking, inner: [] }
       group.inner.push(inner)
       byLabel.set(key, group)
     }
     // Guidance told in one message is not repeated in the next.
     const told = new Set(opts.shown ?? [])
     const parts: string[] = []
-    for (const { label, background, inner } of byLabel.values()) {
-      const text = renderShellChange(inner, this.editSources, ctx, label, background, told)
+    for (const { label, background, blocking, inner } of byLabel.values()) {
+      const text = renderShellChange(inner, this.editSources, ctx, label, { background, blocking, shown: told })
       if (text === null) continue
       parts.push(text)
       for (const item of inner) item.marks?.forEach((k) => told.add(k))
@@ -362,6 +394,29 @@ function compareRoots(snapshots: readonly ShellSnapshot[]): Map<string, string[]
   return byRoot
 }
 
+/**
+ * The one line told instead of records when a shell comparison found more changed files than the lowest
+ * `briefing.mass-change` among their repos (most likely another session's work), or null under it. Such files are
+ * neither briefed nor noted as the session's own, and their records are not marked shown: each file's first edit
+ * still pauses.
+ */
+function massChange(byRoot: ReadonlyMap<string, readonly string[]>, ctx: HarnessContext): string | null {
+  let count = 0
+  let limit = Number.POSITIVE_INFINITY
+  for (const [root, rels] of byRoot) {
+    count += rels.length
+    let own = BRIEFING_DEFAULTS.massChange
+    try {
+      own = readConfig(root).config.briefing.massChange
+    } catch {
+      // An unreadable config keeps the default.
+    }
+    limit = Math.min(limit, own)
+  }
+  if (count <= limit) return null
+  return `${count} files changed while your command ran, probably another session; \`${ctx.cliCmd} for <path>\` if any are yours.`
+}
+
 function listLabel(rels: readonly string[]): string {
   if (rels.length <= MAX_LISTED_FILES) return rels.join(", ")
   return `${rels.slice(0, MAX_LISTED_FILES).join(", ")} and ${rels.length - MAX_LISTED_FILES} more`
@@ -402,9 +457,17 @@ export class HookEngine {
     this.stopChecks = stopChecks
   }
 
-  /** Renders `items` through every source, as a queued briefing is, for the agent whose state is `state`. */
-  private renderAll(items: readonly PendingItem[], ctx: HarnessContext, state: SessionState): string | null {
-    return renderBriefing(items, this.sources, ctx, { shown: new Set(state.shown) })
+  /**
+   * Renders `items` through every source for the agent whose state is `state`; `earlier` when they are an inline
+   * harness's queue, told after an unrelated call.
+   */
+  private renderAll(
+    items: readonly PendingItem[],
+    ctx: HarnessContext,
+    state: SessionState,
+    earlier = false,
+  ): string | null {
+    return renderBriefing(items, this.sources, ctx, { shown: new Set(state.shown), ...(earlier ? { earlier } : {}) })
   }
 
   /** Flushes the agent's queue under `budget`, without taking the lock when the queue is empty. */
@@ -456,7 +519,7 @@ export class HookEngine {
     const queued = fitItems(
       queue,
       this.sources,
-      (xs) => this.renderAll(xs, ctx, state),
+      (xs) => this.renderAll(xs, ctx, state, ctx.delivery === "inline"),
       budget.remaining - ((first.text?.length ?? 0) + 1),
       budget.total,
     )
@@ -508,21 +571,21 @@ export class HookEngine {
             held.push(writeKey(root, rel))
             continue
           }
-          names = applicable
-            .map(({ record }) => ({
-              mark: namedKey(root, record.slug),
-              name:
-                record.status === "undecided"
-                  ? `${record.slug} (${record.title}; undecided)`
-                  : `${record.slug} (${record.title})`,
-            }))
-            .filter((n) => !shown.has(n.mark) && !named.has(n.mark))
+          names = applicable.map(({ record }) => ({
+            mark: namedKey(root, record.slug),
+            name:
+              record.status === "undecided"
+                ? `${record.slug} (${record.title}; undecided)`
+                : `${record.slug} (${record.title})`,
+          }))
         } catch {
           continue
         }
-        if (names.length === 0) silent.push(writeKey(root, rel))
+        // A file whose records were all named earlier gets no line: ten files written in one folder repeat no list.
+        const fresh = names.filter((n) => !shown.has(n.mark) && !named.has(n.mark))
+        if (fresh.length === 0) silent.push(writeKey(root, rel))
         else {
-          names.forEach((n) => named.add(n.mark))
+          fresh.forEach((n) => named.add(n.mark))
           items.push(reminderNote(writeKey(root, rel), rel, names))
         }
       }
@@ -556,7 +619,8 @@ export class HookEngine {
    * SessionStart handler: resets agent state on compaction, locates opted-in repos, and formats orientation.
    */
   onSessionStart({ scope, workspaceDirs, isCompact = false }: SessionStartParams, ctx: HarnessContext): string | null {
-    if (isCompact) this.store.clearAgent(scope.agentKey)
+    // What a harness restores itself after a compaction (rules it had loaded) stays marked.
+    if (isCompact) this.store.clearAgent(scope.agentKey, (key) => this.sources.some((s) => s.keepsAfterCompaction?.(key)))
     const repos = locateRepos(workspaceDirs)
     if (repos.length === 0) return null
 
@@ -618,6 +682,9 @@ export class HookEngine {
     const isShell = typeof shellCommand === "string" && shellCommand.length > 0
     // Files shown whole: a direct Read, or `cat`/`bat`/`less`/`more`/`Get-Content`. Only these make a record file known.
     let whole: ReadonlySet<string> = new Set(search ? [] : files)
+    // Files only a search printed lines of, and files a shell command showed as its one file.
+    let searched: ReadonlySet<string> = new Set(search ? files : [])
+    let viewed: ReadonlySet<string> = new Set()
 
     if (isShell) {
       const parsed =
@@ -626,6 +693,8 @@ export class HookEngine {
           : parseShellCommand(shellCommand, baseCwd, { stdout: shellOutput, globstar })
       allFiles.push(...parsed.files)
       whole = parsed.wholeFiles
+      searched = parsed.searchFiles
+      viewed = parsed.viewedWhole
       // A failed call showed no record whole: what it names (`chochin show`, `cat` of a record file) stays unknown.
       if (!failed) {
         for (const [root, slugs] of parsed.knownSlugsByRoot) {
@@ -638,9 +707,18 @@ export class HookEngine {
 
     const byRoot = new Map<string, string[]>()
     const allByRoot = new Map<string, string[]>()
+    const searchedByRoot = new Map<string, string[]>()
+    const viewedByRoot = new Map<string, string[]>()
+    const tag = (map: Map<string, string[]>, root: string, rel: string): void => {
+      const rels = map.get(root) ?? []
+      if (!rels.includes(rel)) rels.push(rel)
+      map.set(root, rels)
+    }
     for (const file of allFiles.filter(Boolean)) {
       const found = locate(baseCwd, file)
       if (!found) continue
+      if (searched.has(file)) tag(searchedByRoot, found.root, found.rel)
+      if (viewed.has(file)) tag(viewedByRoot, found.root, found.rel)
       let dir: string
       try {
         dir = readConfig(found.root).config.records
@@ -669,6 +747,24 @@ export class HookEngine {
       }
     }
 
+    for (const [root, rels] of allByRoot) {
+      let ignored: Set<string>
+      try {
+        ignored = ignoredPaths(root, rels)
+      } catch {
+        // CHOCHIN hooks-fail-open: when git cannot say, every file is briefed.
+        continue
+      }
+      if (ignored.size === 0) continue
+      // A build output or dependency a search printed briefs nothing, as full-repo marker scans skip it too.
+      const kept = rels.filter((rel) => !ignored.has(rel))
+      if (kept.length > 0) allByRoot.set(root, kept)
+      else allByRoot.delete(root)
+      const adr = (byRoot.get(root) ?? []).filter((rel) => !ignored.has(rel))
+      if (adr.length > 0) byRoot.set(root, adr)
+      else byRoot.delete(root)
+    }
+
     if (allByRoot.size === 0 && knownByRoot.size === 0) return queuedOnly()
 
     const snapshot = this.store.read(scope.agentKey)
@@ -693,6 +789,8 @@ export class HookEngine {
             shown: shownSet,
             isShell,
             partial: isShell || search,
+            searchFiles: searchedByRoot.get(root) ?? [],
+            viewedWhole: viewedByRoot.get(root) ?? [],
             ctx,
           })
           computedItems.push(...contribution.items)
@@ -707,9 +805,20 @@ export class HookEngine {
 
     return this.store.update(scope.agentKey, (state) => {
       for (const [root, slugs] of knownByRoot) noteKnown(state, root, [...slugs])
-      // Queued items first, then this call's, under one budget; what does not fit stays queued, unmarked.
-      enqueue(state, computedItems, silentShownKeys)
-      return ctx.delivery === "inline" ? flush(state, this.sources, ctx, budget) : null
+      if (ctx.delivery !== "inline") {
+        enqueue(state, computedItems, silentShownKeys)
+        return null
+      }
+      enqueue(state, [], silentShownKeys)
+      // Queued items first (under their own header), then this call's, in order under one budget: once one does not
+      // fit, it and everything after it stay queued, unmarked.
+      const queued = flush(state, this.sources, ctx, budget)
+      if (state.pending.length > 0) {
+        enqueue(state, computedItems)
+        return queued
+      }
+      const own = deliver(state, computedItems, this.sources, (xs) => this.renderAll(xs, ctx, state), budget)
+      return [queued, own].filter(Boolean).join("\n") || null
     })
   }
 
@@ -819,12 +928,23 @@ export class HookEngine {
   }
 
   /**
+   * A shell call refused before it ran (Claude Code's auto-mode classifier): drops its pre-shell time uncompared, as the
+   * command changed nothing. Held on, it would be compared at the next Stop and charged with whatever changed since. A
+   * call the user refuses at the permission prompt sends no such event: its time is compared at Stop.
+   */
+  onShellDenied({ scope, toolUseId }: DeniedShellParams): void {
+    if (!toolUseId || !scope.agentKey) return
+    if (!this.store.read(scope.agentKey).shell?.[toolUseId]) return
+    this.store.update(scope.agentKey, (state) => takeSnapshot(state, toolUseId))
+  }
+
+  /**
    * PostToolUse (shell) handler: the files in the tool call's roots that changed since its pre-shell time become this
    * session's files (Stop); unseen records or stale markers for them are returned as a block message (queued on
    * deferred harnesses), and the changed files with none get first-write reminders. Drops the stored time. The
    * session's files are noted before anything is marked shown, so a failure there loses no rendered text.
    */
-  onPostShell({ scope, toolUseId, budget: given }: PostShellParams, ctx: HarnessContext): PostShellResult {
+  onPostShell({ scope, toolUseId, blocks = false, budget: given }: PostShellParams, ctx: HarnessContext): PostShellResult {
     const budget = given ?? new Budget(ctx.budget)
     const none: PostShellResult = { block: null, context: null }
     if (!toolUseId || !scope.agentKey) return none
@@ -838,6 +958,20 @@ export class HookEngine {
     if (byRoot.size === 0) {
       this.store.update(scope.agentKey, dropSnapshot)
       return none
+    }
+    const folded = massChange(byRoot, ctx)
+    if (folded) {
+      // CHOCHIN briefed-in-proportion-within-a-budget: a mass change briefs no record and is not noted as the session's.
+      return this.store.update(scope.agentKey, (state): PostShellResult => {
+        dropSnapshot(state)
+        if (ctx.delivery !== "inline") {
+          enqueue(state, [massChangeNote(byRoot, toolUseId, folded)])
+          return none
+        }
+        const queued = flush(state, this.sources, ctx, budget, folded.length + 1)
+        budget.spend(folded)
+        return { block: null, context: [queued, folded].filter(Boolean).join("\n") }
+      })
     }
 
     const shownSet = new Set<string>(this.store.read(scope.agentKey).shown)
@@ -858,7 +992,8 @@ export class HookEngine {
       const surviving = unseen(computedItems, new Set(state.shown))
       markShown(state, reminder.silent)
       if (surviving.length > 0) {
-        const changes = surviving.map((item) => shellChange(item, label))
+        const blocking = blocks && ctx.delivery === "inline"
+        const changes = surviving.map((item) => shellChange(item, label, { blocking }))
         const keys = new Set(changes.flatMap((i) => i.keys))
         // Told as a change, not as a read: queued copies of these records give way.
         state.pending = state.pending.filter((p) => !p.keys.some((k) => keys.has(k)))
@@ -890,14 +1025,14 @@ export class HookEngine {
    * the task ends. Shares one budget across all it returns.
    */
   onShellCall(
-    { scope, toolUseId, taskId, command, shellKind, output, failed, globstar, cwd }: ShellCallParams,
+    { scope, toolUseId, taskId, command, shellKind, output, failed, blocks, globstar, cwd }: ShellCallParams,
     ctx: HarnessContext,
   ): ShellCallResult {
     const budget = new Budget(ctx.budget)
     let shell: PostShellResult = { block: null, context: null }
     try {
       const deferred = taskId ? this.onBackgroundShell({ scope, toolUseId, taskId }) : false
-      if (!deferred) shell = this.onPostShell({ scope, toolUseId, budget }, ctx)
+      if (!deferred) shell = this.onPostShell({ scope, toolUseId, blocks, budget }, ctx)
     } catch {
       // CHOCHIN hooks-fail-open: a failed shell comparison must not cost the read briefing.
     }
@@ -938,9 +1073,9 @@ export class HookEngine {
   /**
    * At Stop: compares every kept background time whose task is not in `running` (one listing per root for all of
    * them), drops those and any older than a day, and records the changed files as the session's (so the same Stop's
-   * comment check covers them).
+   * comment check covers them) unless they are a mass change.
    */
-  private endedBackground(scope: SessionScope, running: readonly string[]): Map<string, string[]> {
+  private endedBackground(scope: SessionScope, running: readonly string[], ctx: HarnessContext): Map<string, string[]> {
     const none = new Map<string, string[]>()
     if (!scope.sessionKey) return none
     const kept = this.store.read(scope.sessionKey).background ?? {}
@@ -950,24 +1085,25 @@ export class HookEngine {
     const expired = Object.keys(kept).filter((id) => live.has(id) && now - kept[id].at >= BACKGROUND_TTL_MS)
     if (ended.length === 0 && expired.length === 0) return none
     const byRoot = compareRoots(ended.map((id) => kept[id]))
+    const own = massChange(byRoot, ctx) === null
     this.store.update(scope.sessionKey, (state) => {
       const rest = Object.fromEntries(
         Object.entries(state.background ?? {}).filter(([id]) => !ended.includes(id) && !expired.includes(id)),
       )
       if (Object.keys(rest).length > 0) state.background = rest
       else delete state.background
-      for (const [root, rels] of byRoot) noteFiles(state, root, rels)
+      if (own) for (const [root, rels] of byRoot) noteFiles(state, root, rels)
     })
     return byRoot
   }
 
   /**
    * At Stop: compares the agent's foreground start times still held (a call whose post hook never came: cut off, such
-   * as one the user cancelled) as a post-shell hook would, drops them, and records
-   * the changed files as the session's. Nothing is compared when the harness says work is still running (`idle`
+   * as one the user cancelled) as a post-shell hook would, drops them, and records the changed files as the session's
+   * unless they are a mass change. Nothing is compared when the harness says work is still running (`idle`
    * false): a held call may not have ended.
    */
-  private heldForeground(scope: SessionScope, idle: boolean | undefined): Map<string, string[]> {
+  private heldForeground(scope: SessionScope, idle: boolean | undefined, ctx: HarnessContext): Map<string, string[]> {
     const none = new Map<string, string[]>()
     if (idle === false || !scope.agentKey) return none
     const held = this.store.read(scope.agentKey).shell ?? {}
@@ -977,7 +1113,7 @@ export class HookEngine {
     this.store.update(scope.agentKey, (state) => {
       for (const id of ids) takeSnapshot(state, id)
     })
-    if (byRoot.size > 0) {
+    if (byRoot.size > 0 && massChange(byRoot, ctx) === null) {
       this.store.update(scope.sessionKey, (state) => {
         for (const [root, rels] of byRoot) noteFiles(state, root, rels)
       })
@@ -990,7 +1126,7 @@ export class HookEngine {
    * when `background`, or a cut-off foreground call): unseen records or stale markers, rendered like a post-shell
    * message under what is left of the Stop output's `budget`, then first-write reminders for the changed files with
    * none. What does not fit is queued, unmarked; with nothing unseen, the reminders are queued for the next read.
-   * Without a `budget` (a Stop that may not block), everything is queued.
+   * Without a `budget` (a Stop that passes), everything is queued. A mass change is its one line instead.
    */
   private tellStopChanges(
     scope: SessionScope,
@@ -1000,6 +1136,16 @@ export class HookEngine {
     background: boolean,
   ): string | null {
     if (byRoot.size === 0) return null
+    const folded = massChange(byRoot, ctx)
+    if (folded) {
+      if (budget && folded.length + 1 <= budget.remaining) {
+        budget.spend(folded)
+        return folded
+      }
+      const id = `stop:${background ? "bg" : "fg"}:${Date.now()}`
+      this.store.update(scope.agentKey, (state) => enqueue(state, [massChangeNote(byRoot, id, folded)]))
+      return null
+    }
     const shownSet = new Set<string>(this.store.read(scope.agentKey).shown)
     const computedItems = this.editItems(byRoot, shownSet, ctx)
     const reminder = this.reminders(byRoot, shownSet, new Set(computedItems.flatMap((i) => i.keys)))
@@ -1009,7 +1155,7 @@ export class HookEngine {
       const surviving = unseen(computedItems, new Set(state.shown))
       markShown(state, reminder.silent)
       if (surviving.length > 0) {
-        const changes = surviving.map((item) => shellChange(item, label, background))
+        const changes = surviving.map((item) => shellChange(item, label, { background }))
         const keys = new Set(changes.flatMap((i) => i.keys))
         state.pending = state.pending.filter((p) => !p.keys.some((k) => keys.has(k)))
         if (!budget) {
@@ -1039,48 +1185,63 @@ export class HookEngine {
   /**
    * Stop handler: compares the shell commands that ended with no post hook to tell them (background commands the
    * harness no longer lists as running, and held foreground calls unless the harness says work is still running), then,
-   * at a handover that is not already a continuation (keyed turns are never treated as one), runs git status and all registered stop checks outside the lock
-   * for every dirty repo. Blocks once with, under one budget, the checks' unflagged lines (lint, whole) charged first,
-   * then the shell-change messages, then the flagged lines (long comments) that still fit; flagged lines that do not
-   * fit stay unflagged for the next Stop. A Stop that may not block (a continuation, or no handover) queues the
-   * messages for the next read or pause. A failing check step never costs a message already marked shown.
+   * at a handover that is not already a continuation (keyed turns are never treated as one), runs git status and all
+   * registered stop checks outside the lock for every dirty repo. Shell changes alone never block: with no check line,
+   * their messages are queued for the next tool call and the Stop passes. A Stop the checks block carries, under one
+   * budget, the unflagged lines (lint, whole) first, then the flagged lines (long comments) that fit, then the
+   * shell-change messages in what is left; what does not fit stays unflagged or queued. A Stop that may not block (a
+   * continuation, or no handover) queues the messages too.
    */
   onStop(params: StopParams, ctx: HarnessContext): StopDecision {
     const pass: StopDecision = { block: false, reason: "" }
     const { scope } = params
-    const foreground = this.heldForeground(scope, params.idle)
-    const background = params.runningTasks ? this.endedBackground(scope, params.runningTasks) : new Map<string, string[]>()
-    // CHOCHIN checked-at-handover-comments-in-own-files: any Stop hook sets the flag; a turn key blocks once by signature.
-    const continuing = params.alreadyContinuing === true && params.stopTurnKey === undefined
-    if (continuing || params.handover === false) {
+    const foreground = this.heldForeground(scope, params.idle, ctx)
+    const background = params.runningTasks
+      ? this.endedBackground(scope, params.runningTasks, ctx)
+      : new Map<string, string[]>()
+    const queueChanges = (): void => {
       try {
         this.tellStopChanges(scope, foreground, null, ctx, false)
         this.tellStopChanges(scope, background, null, ctx, true)
       } catch {
         // CHOCHIN hooks-fail-open: the files are already the session's; only their message is lost.
       }
+    }
+    // CHOCHIN checked-at-handover-only-checks-block: any Stop hook sets the flag; a turn key blocks once by signature.
+    const continuing = params.alreadyContinuing === true && params.stopTurnKey === undefined
+    if (continuing || params.handover === false) {
+      queueChanges()
       return pass
     }
     let prepared: PreparedStop | null = null
     try {
       prepared = this.prepareStop(params, ctx)
     } catch {
-      // CHOCHIN hooks-fail-open: the checks are skipped this Stop; the shell-change messages are still told.
+      // CHOCHIN hooks-fail-open: the checks are skipped this Stop; the shell-change messages are still queued.
     }
     const budget = new Budget(ctx.budget)
     budget.spend(prepared && prepared.whole.length > 0 ? prepared.whole.join("\n") : null)
-    const shell = [
-      this.tellStopChanges(scope, foreground, budget, ctx, false),
-      this.tellStopChanges(scope, background, budget, ctx, true),
-    ]
     let lines: string[] = []
     try {
       lines = prepared ? this.claimStop(params, prepared, budget) : []
     } catch {
-      // CHOCHIN hooks-fail-open: the check lines wait for the next Stop; the message just marked shown is kept.
+      // CHOCHIN hooks-fail-open: the check lines wait for the next Stop; the shell-change messages are still queued.
     }
-    const reason = [...shell, ...lines].filter(Boolean).join("\n")
-    return reason ? { block: true, reason } : pass
+    if (lines.length === 0) {
+      // CHOCHIN briefed-in-proportion-within-a-budget: a forced turn only for shell changes would save nothing.
+      queueChanges()
+      return pass
+    }
+    let shell: Array<string | null> = []
+    try {
+      shell = [
+        this.tellStopChanges(scope, foreground, budget, ctx, false),
+        this.tellStopChanges(scope, background, budget, ctx, true),
+      ]
+    } catch {
+      // CHOCHIN hooks-fail-open: the check lines are already claimed, so the Stop still blocks with them.
+    }
+    return { block: true, reason: [...lines, ...shell].filter(Boolean).join("\n") }
   }
 
   /**
@@ -1224,8 +1385,11 @@ function renderShellChange(
   sources: readonly BriefingSource[],
   ctx: HarnessContext,
   label: string,
-  background = false,
-  shown: ReadonlySet<string> = new Set(),
+  {
+    background = false,
+    blocking = false,
+    shown = new Set<string>(),
+  }: { background?: boolean; blocking?: boolean; shown?: ReadonlySet<string> } = {},
 ): string | null {
   const body: string[] = []
   for (const source of sources) {
@@ -1235,8 +1399,13 @@ function renderShellChange(
     if (rendered) body.push(...rendered.split("\n").slice(1))
   }
   if (body.length === 0) return null
+  const fullRecord = `full record: read the file path shown or run \`${ctx.cliCmd} show <slug>\``
+  const command = `your ${background ? "background " : ""}shell command`
   return [
-    `${label} changed while your ${background ? "background " : ""}shell command ran; these records apply (full record: read the file path shown or run \`${ctx.cliCmd} show <slug>\`):`,
+    // A block says why it stops the agent: these records are new to it.
+    blocking
+      ? `Records you haven't seen yet apply to ${label}, which changed while ${command} ran (${fullRecord}):`
+      : `${label} changed while ${command} ran; these records apply (${fullRecord}):`,
     ...body,
     // Chochin cannot tell which session wrote a file: another session or tool in the worktree may have.
     "If your command did not change a file (another session or tool in this worktree did), say so in one line and carry on; otherwise check your change against these records.",
