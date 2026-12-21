@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// chochin 1.0.2
+// chochin 1.0.3
 import { createRequire } from "node:module"; const require = createRequire(import.meta.url);
 var __create = Object.create;
 var __defProp = Object.defineProperty;
