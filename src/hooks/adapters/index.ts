@@ -13,6 +13,7 @@ export const HOOK_EVENTS: readonly HookEvent[] = [
   "pre-shell",
   "post-read",
   "post-failure",
+  "shell-denied",
   "pre-invocation",
   "stop",
 ]

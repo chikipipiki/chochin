@@ -52,6 +52,23 @@ describe("claude manifest registers the failure path", () => {
   })
 })
 
+describe("claude manifest registers auto mode's denials", () => {
+  it("PermissionDenied Bash|PowerShell|Monitor runs shell-denied, which prints nothing", () => {
+    const manifest = JSON.parse(readFileSync(join(PLUGIN_DIR, ".claude-plugin/plugin.json"), "utf8")) as {
+      hooks: Record<string, Array<{ matcher?: string; hooks: Array<{ command: string }> }>>
+    }
+    const entry = manifest.hooks.PermissionDenied?.find((e) => e.matcher === "Bash|PowerShell|Monitor")
+    expect(entry?.hooks[0].command).toContain("hook shell-denied --harness claude")
+    const payload = { session_id: "s", tool_name: "Bash", tool_use_id: "t1", tool_input: { command: "rm -rf x" }, reason: "[x]" }
+    expect(hook("shell-denied", "claude", payload, tempDir())).toBe("")
+    expect(hook("shell-denied", "claude", { tool_name: "Bash", tool_input: 1 }, tempDir())).toBe("")
+  })
+
+  it("agy's hooks.json registers no such event", () => {
+    expect(readFileSync(join(PLUGIN_DIR, "hooks.json"), "utf8")).not.toContain("shell-denied")
+  })
+})
+
 describe("claude briefings under the budget (subprocess)", () => {
   it("a read briefing stays under the budget and the next post-read flushes the rest", () => {
     const r = repo()

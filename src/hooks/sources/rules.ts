@@ -2,9 +2,11 @@ import type {
   BriefingContribution,
   BriefingInput,
   BriefingMode,
+  BriefingRenderOptions,
   BriefingSource,
+  HarnessContext,
 } from "../briefing.ts"
-import { RULES_SOURCE_ID, matchScopedRules } from "../rules.ts"
+import { RULES_SOURCE_ID, isNativeRuleKey, matchScopedRules } from "../rules.ts"
 import type { PendingItem } from "../state.ts"
 
 const OVERSIZED_NOTE = "(Too long to brief here: read this rule file.)"
@@ -22,16 +24,24 @@ export class ScopedRuleBriefingSource implements BriefingSource {
 
   collect(input: BriefingInput): BriefingContribution {
     if (input.files.length === 0) return { items: [], silentShownKeys: [] }
+    // A harness's own rule loading counts for a file opened whole, and where the harness says so for a file a shell
+    // command showed as its one file; not for lines a search printed or a view of several files.
+    const viewed = input.ctx.nativeRulesOnShellView ? (input.viewedWhole ?? []) : []
     const matched = matchScopedRules(input.root, input.files, {
       shown: input.shown,
-      // A harness's own rule loading counts only for a file opened whole, not for lines a search or shell printed.
-      nativeRuleDirs: input.partial ? [] : input.ctx.nativeRuleDirs,
+      nativeRuleDirs: !input.partial || viewed.length > 0 ? input.ctx.nativeRuleDirs : [],
+      ...(input.partial ? { nativeFor: viewed } : {}),
       brief: input.partial === true,
     })
     return { items: matched.items, silentShownKeys: matched.silentShownKeys }
   }
 
-  render(items: readonly PendingItem[]): string | null {
+  /** Rules the harness loaded itself stay marked after a compaction, though Claude Code re-attaches only those for the files the compaction names. */
+  keepsAfterCompaction(key: string): boolean {
+    return isNativeRuleKey(key)
+  }
+
+  render(items: readonly PendingItem[], _ctx?: HarnessContext, opts: BriefingRenderOptions = {}): string | null {
     const out: string[] = []
     // A compact line queued before the same rule's full text renders with it adds nothing.
     const whole = new Set(items.filter((i) => i.data.brief !== true).map((i) => i.data.file))
@@ -45,7 +55,8 @@ export class ScopedRuleBriefingSource implements BriefingSource {
       else if (typeof body === "string") out.push(`--- ${file}`, body)
     }
     if (out.length === 0) return null
-    return ["Rules that apply to what you just read (each is told once):", ...out].join("\n")
+    const what = opts.earlier ? "files read earlier" : "what you just read"
+    return [`Rules that apply to ${what} (each is told once):`, ...out].join("\n")
   }
 
   /** A rule too long for one briefing: its path and title, and a request to read the file, instead of its body. */

@@ -1,5 +1,5 @@
 ---
-status: accepted
+status: superseded
 date: 2026-12-18
 tags: [quality, hooks]
 scope:
@@ -13,7 +13,7 @@ exemplars:
   - {path: src/scan/comments.ts, symbol: changedComments}
   - {path: src/hooks/engine.ts, symbol: onStop}
 supersedes: [checked-at-handover-not-commit]
-superseded-by: null
+superseded-by: checked-at-handover-only-checks-block
 ---
 
 # Lint runs at agent handover and in CI; the handover comment check looks only at the session's own files

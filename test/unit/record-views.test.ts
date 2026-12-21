@@ -168,6 +168,9 @@ describe("a record named by a call that failed is not known: the first edit unde
     ["Bash", "chochin show a", "Exit code 127\nbash: chochin: command not found"],
     ["PowerShell", "chochin show a", "Exit code 1\nchochin : The term 'chochin' is not recognized as the name of a cmdlet"],
     ["Bash", "cat docs/chochin/adr/a.md", "Exit code 1\ncat: docs/chochin/adr/a.md: Permission denied"],
+    // The failed call's output is read now, and still marks nothing known.
+    ["Bash", "cat docs/chochin/adr/a.md && false", "Exit code 1\n---\nstatus: accepted\n---\n# Rec A\n"],
+    ["Bash", "chochin show a && false", "Exit code 1\ndocs/chochin/adr/a.md\n# Rec A\n"],
   ])("Claude Code PostToolUseFailure, %s: %s", (tool, command, error) => {
     const s = new Session(repo())
     failure(s, command, tool, error)

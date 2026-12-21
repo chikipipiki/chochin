@@ -66,6 +66,9 @@ export function agyContext(opts: { bundle?: string; platform?: string } = {}): H
     skillName: "maintain",
     delivery: "deferred",
     nativeRuleDirs: [],
+    nativeRulesOnShellView: false,
+    // Whether agy shows the agent a pre-edit deny's reason is unverified: a search keeps its full summaries here.
+    searchNamesOnly: false,
     budget: AGY_BUDGET,
   }
 }

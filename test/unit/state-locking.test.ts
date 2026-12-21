@@ -104,11 +104,11 @@ describe("text already marked shown is never thrown away by a held lock", () => 
     // The shell comparison's update goes through; the read briefing's (the second) finds the lock held.
     const out = claude(dir, "post-read", call, new LockingStore(dir, 2))
     expect(out.decision).toBe("block")
-    expect(out.reason).toContain("src/service.cs changed while your shell command ran")
+    expect(out.reason).toContain("apply to src/service.cs, which changed while your shell command ran")
     expect(out.reason).toContain("Decision A")
   })
 
-  it("Stop keeps the background message when the check step hits a held lock", () => {
+  it("Stop keeps the comment lines when the background message after them hits a held lock", () => {
     const r = repo().write("docs/chochin/adr/a.md", record({ title: "Decision A" })).commit()
     const dir = stateDir()
     const call: ClaudeHookInput = {
@@ -121,10 +121,13 @@ describe("text already marked shown is never thrown away by a held lock", () => 
     claude(dir, "pre-shell", call)
     claude(dir, "post-read", { ...call, tool_response: { backgroundTaskId: "bg1" } })
     r.write("src/gen.ts", LONG)
-    // Updates: the ended commands (1), the background message (2), the comment lines (3, lock held).
+    // Updates: the ended commands (1), the comment lines (2), the background message (3, lock held).
     const out = claude(dir, "stop", { session_id: "s1", cwd: r.root, background_tasks: [] }, new LockingStore(dir, 3))
     expect(out.decision).toBe("block")
-    expect(out.reason).toContain("src/gen.ts changed while your background shell command ran")
-    expect(out.reason).toContain("Decision A")
+    expect(out.reason).toContain("1 comment(s) longer than")
+    expect(out.reason).toContain("src/gen.ts:1")
+    expect(out.reason).not.toContain("changed while your background shell command ran")
+    // Nothing of the message was marked shown: its record still comes at the first edit.
+    expect(new FileSessionStore(dir).read("s1").shown.some((k) => k.endsWith("\0a"))).toBe(false)
   })
 })

@@ -54,30 +54,48 @@ function output(r: RepoFixture, command: string): string {
   return execFileSync("bash", ["-c", command], { cwd: r.root, encoding: "utf8" })
 }
 
+/** The files `command` reads given `stdout`, repo-relative and sorted. */
+function readRels(r: RepoFixture, command: string, stdout: string): string[] {
+  return parseShellCommand(command, r.root, { stdout })
+    .files.map((f) => f.slice(r.root.length + 1))
+    .sort()
+}
+
+const SUMMARY = "a  [accepted]  Rec A — Do the thing."
+
 describe.skipIf(process.platform === "win32")("each row of the review's table briefs rec a (Claude Code, real output)", () => {
+  // A search's lines say only that a word matched: the record is named, its summary left for a read or the edit pause.
   it.each([
-    ['grep -rn "const" src/', ["src/a.ts", "src/b.ts"]],
-    ["grep -n const src/a.ts", ["src/a.ts"]],
-    ["git grep -n const", ["src/a.ts", "src/b.ts"]],
-    ["cat src/*.ts", ["src/a.ts", "src/b.ts"]],
-    ["grep -n const src/*.ts", ["src/a.ts", "src/b.ts"]],
-    ["head -20 src/{a,b}.ts", ["src/a.ts", "src/b.ts"]],
-    ["git show HEAD:src/a.ts", ["src/a.ts"]],
-    ["git -C src diff HEAD -- a.ts", ["src/a.ts"]],
-    ["git diff", ["src/a.ts"]],
-    ["cat src/a.ts", ["src/a.ts"]],
-  ])("%s", (command, files) => {
+    ['grep -rn "const" src/', ["src/a.ts", "src/b.ts"], "named"],
+    ["grep -n const src/a.ts", ["src/a.ts"], "named"],
+    ["git grep -n const", ["src/a.ts", "src/b.ts"], "named"],
+    ["cat src/*.ts", ["src/a.ts", "src/b.ts"], "summary"],
+    ["grep -n const src/*.ts", ["src/a.ts", "src/b.ts"], "named"],
+    ["head -20 src/{a,b}.ts", ["src/a.ts", "src/b.ts"], "summary"],
+    ["git show HEAD:src/a.ts", ["src/a.ts"], "summary"],
+    ["git -C src diff HEAD -- a.ts", ["src/a.ts"], "summary"],
+    ["git diff", ["src/a.ts"], "summary"],
+    ["cat src/a.ts", ["src/a.ts"], "summary"],
+  ])("%s", (command, files, told) => {
     const r = repo()
-    const out = claudeRead(r, command, output(r, command))
+    const stdout = output(r, command)
+    expect(readRels(r, command, stdout)).toEqual(files)
+    const out = claudeRead(r, command, stdout)
     expect(out).toContain("a  [accepted]  Rec A")
-    for (const f of files) expect(out).toContain(f)
+    if (told === "summary") {
+      expect(out).toContain(SUMMARY)
+      for (const f of files) expect(out).toContain(f)
+    } else {
+      expect(out).not.toContain(SUMMARY)
+      expect(out).toContain("named only")
+    }
   })
 
   it("rg with no path: its output lines (`path:line`, no tty) name the files", () => {
     const r = repo()
-    const out = claudeRead(r, "rg const", "src/a.ts:export const a = 2\nsrc/b.ts:export const b = 1\n")
-    expect(out).toContain("a  [accepted]  Rec A")
-    expect(out).toContain("src/a.ts, src/b.ts")
+    const stdout = "src/a.ts:export const a = 2\nsrc/b.ts:export const b = 1\n"
+    expect(readRels(r, "rg const", stdout)).toEqual(["src/a.ts", "src/b.ts"])
+    expect(claudeRead(r, "rg const", stdout)).toContain("\n  a  [accepted]  Rec A")
   })
 
   it("a search that printed nothing, or a command that names a file, reads nothing more from the output", () => {
@@ -111,16 +129,16 @@ describe.skipIf(process.platform === "win32")("a quoted filter is the command's,
     ["git diff -- '*.ts'", ["src/a.ts"]],
   ])("%s briefs from its real output", (command, files) => {
     const r = rootConfigRepo()
-    const out = claudeRead(r, command, output(r, command))
-    expect(out).toContain("a  [accepted]  Rec A")
-    for (const f of files) expect(out).toContain(f)
+    const stdout = output(r, command)
+    expect(readRels(r, command, stdout)).toEqual(files)
+    expect(claudeRead(r, command, stdout)).toContain("a  [accepted]  Rec A")
   })
 
   it.each(["rg -n const -g '*.ts'", "rg -n const --glob '*.ts'"])("%s briefs from rg's no-tty output", (command) => {
     const r = rootConfigRepo()
-    const out = claudeRead(r, command, "src/a.ts:1:export const a = 2\nsrc/b.ts:1:export const b = 1\n")
-    expect(out).toContain("a  [accepted]  Rec A")
-    expect(out).toContain("src/a.ts, src/b.ts")
+    const stdout = "src/a.ts:1:export const a = 2\nsrc/b.ts:1:export const b = 1\n"
+    expect(readRels(r, command, stdout)).toEqual(["src/a.ts", "src/b.ts"])
+    expect(claudeRead(r, command, stdout)).toContain("a  [accepted]  Rec A")
   })
 
   it("a quoted filter doesn't count a root file as read; an unquoted one is the shell's file list", () => {

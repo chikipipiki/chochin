@@ -35,12 +35,31 @@ export const GUIDANCE_KEYS = {
   undecided: seen("", "guidance:undecided"),
 } as const
 
+/**
+ * Shown-set key of a record named (not summarised) for a search's lines in `root`: it leaves the record's own key
+ * unseen, so a later read or the first edit still tells the record.
+ */
+export function listedKey(root: string, slug: string): string {
+  return seen(root, `listed:${slug}`)
+}
+
 /** Shown-set key of a stale marker's briefing in `root`. */
 export function staleKey(root: string, marker: { readonly file: string; readonly slug: string }): string {
   return seen(root, `stale:${marker.file}:${marker.slug}`)
 }
 
 const isMarkerMatch = (a: Applicable): boolean => a.reasons.some((r) => r.startsWith("marker "))
+
+/** Matchers for a record's scope globs (a malformed glob matches nothing). */
+function scopeMatchers(scope: readonly string[]): Array<(path: string) => boolean> {
+  return scope.flatMap((g) => {
+    try {
+      return [picomatch(g, { dot: true })]
+    } catch {
+      return []
+    }
+  })
+}
 
 /** The first {@link KEYWORD_SCAN_BYTES} of a repo file as text, or "" if it can't be read. */
 function headText(root: string, rel: string): string {
@@ -65,9 +84,9 @@ interface Searchable {
 
 /**
  * Orders applicable records specific-first: marker matches, then undecided records, then accepted scope matches
- * from the fewest tracked files matched to the most (ties keep newest first). On a read, an accepted record
- * matched only by a broad scope (more than `briefing.broad-files` tracked files) is kept only when a read file it
- * applies to mentions a keyword of one of its tags. Breadth failures fail open (no reordering, no filtering).
+ * from the fewest tracked files matched to the most (ties keep newest first). On a read, a record matched only by a
+ * broad scope (more than `briefing.broad-files` tracked files), undecided or accepted, is kept only when a read file
+ * it applies to mentions a keyword of one of its tags. Breadth failures fail open (no reordering, no filtering).
  */
 function specificFirst(
   root: string,
@@ -98,7 +117,8 @@ function specificFirst(
   } catch {
     // Keep the default.
   }
-  const broad = ordered.filter((a) => tier(a) === 2 && breadth(a) > broadFiles)
+  // CHOCHIN briefed-in-proportion-within-a-budget: an undecided record is filtered too; the edit pause stays unfiltered.
+  const broad = ordered.filter((a) => tier(a) >= 1 && breadth(a) > broadFiles)
   if (broad.length === 0) return ordered
 
   let vocab: Vocabulary | null = null
@@ -120,13 +140,7 @@ function specificFirst(
   const dropped = new Set<Applicable>()
   for (const a of broad) {
     const keywords = a.record.tags.flatMap((t) => vocab?.tags.get(t)?.keywords ?? [])
-    const matchers = a.record.scope.flatMap((g) => {
-      try {
-        return [picomatch(g, { dot: true })]
-      } catch {
-        return []
-      }
-    })
+    const matchers = scopeMatchers(a.record.scope)
     const inScope = files.filter((f) => matchers.some((m) => m(f)))
     // The shared whole-word stemmed matcher (plurals, camelCase and snake_case parts: `listEndpoints` -> `endpoint`).
     const mentions = (f: string): boolean => {
@@ -156,9 +170,28 @@ export class AdrBriefingSource implements BriefingSource {
     const { applicable, stale } = applicableTo(input.root, records, input.adrFiles, { nameFiles })
     const unseen = applicable.filter((a) => !input.shown.has(recordKey(input.root, a.record.slug)))
     const items: PendingItem[] = []
+    const searchOnly = new Set(input.mode === "read" && input.ctx.searchNamesOnly ? (input.searchFiles ?? []) : [])
+    const otherFiles = input.adrFiles.filter((f) => !searchOnly.has(f))
 
-    for (const { record, reasons } of specificFirst(input.root, unseen, input.mode, input.adrFiles)) {
+    for (const applicable of specificFirst(input.root, unseen, input.mode, input.adrFiles)) {
+      const { record, reasons } = applicable
       const key = recordKey(input.root, record.slug)
+      // CHOCHIN briefed-in-proportion-within-a-budget: a search's lines say only that a word matched, so a record they
+      // alone drew by scope is named; a marker is specific and stays whole.
+      if (
+        searchOnly.size > 0 &&
+        !isMarkerMatch(applicable) &&
+        !otherFiles.some((f) => scopeMatchers(record.scope).some((m) => m(f)))
+      ) {
+        const listed = listedKey(input.root, record.slug)
+        if (input.shown.has(listed)) continue
+        items.push({
+          sourceId: this.id,
+          keys: [listed],
+          data: { entry: "listed", line: `  ${record.slug}  [${record.status}]  ${record.title}`, record: key },
+        })
+        continue
+      }
       const guidance =
         record.status === "accepted" || record.status === "undecided" ? [GUIDANCE_KEYS[record.status]] : []
       items.push({
@@ -196,6 +229,12 @@ export class AdrBriefingSource implements BriefingSource {
   ): string | null {
     const adrItems: Array<{ line: string; status: string }> = []
     const staleLines: string[] = []
+    const listedLines: string[] = []
+    // Told whole since this item was queued (or in this output): naming it adds nothing.
+    const toldWhole = new Set([
+      ...(opts.shown ?? []),
+      ...items.filter((i) => i.data.entry === "adr").flatMap((i) => i.keys),
+    ])
     for (const item of items) {
       const line = typeof item.data.line === "string" ? item.data.line : null
       if (!line) continue
@@ -203,22 +242,33 @@ export class AdrBriefingSource implements BriefingSource {
         adrItems.push({ line, status: typeof item.data.status === "string" ? item.data.status : "unknown" })
       } else if (item.data.entry === "stale") {
         staleLines.push(line)
+      } else if (item.data.entry === "listed") {
+        if (typeof item.data.record !== "string" || !toldWhole.has(item.data.record)) listedLines.push(line)
       }
     }
-    if (adrItems.length === 0 && staleLines.length === 0) return null
+    if (adrItems.length === 0 && staleLines.length === 0 && listedLines.length === 0) return null
 
     const out: string[] = []
+    const fullRecord = `full record: read the file path shown or run \`${ctx.cliCmd} show <slug>\``
     if (opts.mode === "edit") {
       out.push(
-        `Edit paused once: read the records that apply to ${opts.rel || "this file"} (full record: read the file path shown or run \`${ctx.cliCmd} show <slug>\`), then send the edit again, changed if it needs to be. These won't pause an edit again this session (\`${ctx.cliCmd} for <path>\` lists them).`,
+        `Edit paused once: read the records that apply to ${opts.rel || "this file"} (${fullRecord}), then send the edit again, changed if it needs to be. These won't pause an edit again this session (\`${ctx.cliCmd} for <path>\` lists them).`,
       )
-    } else {
+    } else if (adrItems.length > 0 || staleLines.length > 0) {
+      const what = opts.earlier ? "files read earlier" : "what you just read"
       out.push(
-        `Records that apply to what you just read (each is told once; full record: read the file path shown or run \`${ctx.cliCmd} show <slug>\`; \`${ctx.cliCmd} for <path>\` lists them again):`,
+        `Records that apply to ${what} (each is told once; ${fullRecord}; \`${ctx.cliCmd} for <path>\` lists them again):`,
       )
     }
     for (const item of adrItems) out.push(item.line)
     for (const line of staleLines) out.push(line)
+    if (listedLines.length > 0) {
+      const what = opts.earlier ? "a search printed lines of earlier" : "your search printed lines of"
+      out.push(
+        `Records that apply to the files ${what}, named only (\`${ctx.cliCmd} show <slug>\` shows one; reading such a file whole tells it, and the first edit under it pauses with it):`,
+        ...listedLines,
+      )
+    }
 
     // Told once per agent; later briefings name each record's status in its line.
     const told = opts.shown ?? new Set<string>()

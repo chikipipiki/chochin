@@ -33,6 +33,7 @@ export const CONFIG_TEMPLATE = `# chochin: architecture decision records kept in
 # briefing:
 #   broad-files: ${BRIEFING_DEFAULTS.broadFiles}             # a record whose scope matches more tracked files is told after a read
 #                                # only when the file mentions one of its tags' keywords
+#   mass-change: ${BRIEFING_DEFAULTS.massChange}              # a shell call that changed more files is told in one line, no records
 `
 
 const TAGS_TEMPLATE = `# The tag vocabulary. Each tag says what it covers and the words that find it; chochin search

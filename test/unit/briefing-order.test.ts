@@ -2,12 +2,13 @@ import { existsSync, mkdtempSync, readdirSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { afterEach, beforeEach, describe, expect, it } from "vitest"
+import { AgyAdapter } from "../../src/hooks/adapters/agy.ts"
 import { claudeContext } from "../../src/hooks/adapters/claude.ts"
 import { createDefaultHookEngine } from "../../src/hooks/engine.ts"
 import { FileSessionStore } from "../../src/hooks/state.ts"
 import { readConfig } from "../../src/core/config.ts"
 import { resetBreadthCache, scopeBreadths } from "../../src/records/breadth.ts"
-import { makeRepo, record, type RepoFixture } from "../fixture.ts"
+import { BUNDLE_PATH, makeRepo, record, type RepoFixture } from "../fixture.ts"
 
 const cleanups: Array<() => void> = []
 let savedStateEnv: string | undefined
@@ -76,9 +77,18 @@ function edit(r: RepoFixture, rel: string, key = "k"): string {
 }
 
 describe("specific-first briefings (I1)", () => {
-  it("orders undecided, then scope matches from narrowest to broadest, and drops a broad record the file doesn't mention", () => {
+  it("drops a broad record the file doesn't mention, undecided or accepted", () => {
     const r = fixture()
-    expect(slugsIn(read(r, "src/ui/narrow.ts"))).toEqual(["open", "narrow", "middle"])
+    expect(slugsIn(read(r, "src/ui/narrow.ts"))).toEqual(["narrow", "middle"])
+  })
+
+  it("orders undecided, then scope matches from narrowest to broadest; a narrow undecided record needs no keyword", () => {
+    const r = fixture()
+    r.write(
+      "docs/chochin/adr/ask.md",
+      record({ title: "Ask", status: "undecided", date: "2026-05-01", scope: ["src/ui/narrow.ts"], tags: ["batching"] }),
+    ).commit("ask")
+    expect(slugsIn(read(r, "src/ui/narrow.ts"))).toEqual(["ask", "narrow", "middle"])
   })
 
   it("briefs a broad record on a read when the file holds one of its tags' keywords (whole word, any case)", () => {
@@ -91,17 +101,28 @@ describe("specific-first briefings (I1)", () => {
     expect(slugsIn(read(r, "src/ui/narrow.ts"))).not.toContain("broad")
   })
 
-  it("leaves a broad record unshown after a read, so the edit pause still briefs it (unfiltered, broadest last)", () => {
+  it("leaves a broad record unshown after a read, so the edit pause still briefs it (unfiltered, undecided first)", () => {
     const r = fixture()
     read(r, "src/ui/narrow.ts")
-    expect(slugsIn(edit(r, "src/ui/narrow.ts"))).toEqual(["broad"])
+    expect(slugsIn(edit(r, "src/ui/narrow.ts"))).toEqual(["open", "broad"])
     const fresh = fixture()
     expect(slugsIn(edit(fresh, "src/ui/narrow.ts", "other"))).toEqual(["open", "narrow", "middle", "broad"])
   })
 
   it("always briefs a marker match first, even for a broad record", () => {
     const r = fixture("// ADR broad: keeps the rows together\nconst x = 1\n")
-    expect(slugsIn(read(r, "src/ui/narrow.ts"))).toEqual(["broad", "open", "narrow", "middle"])
+    expect(slugsIn(read(r, "src/ui/narrow.ts"))).toEqual(["broad", "narrow", "middle"])
+  })
+
+  it("agy: the same filter on its next turn's briefing", () => {
+    const r = fixture()
+    const agy = new AgyAdapter({ stateDir: state, bundle: BUNDLE_PATH })
+    const base = { conversationId: "c1", workspacePaths: [r.root] }
+    agy.handle("post-read", { ...base, toolCall: { name: "read_file", args: { Path: join(r.root, "src/ui/narrow.ts") } } })
+    const out = JSON.parse(agy.handle("pre-invocation", base)) as {
+      injectSteps: Array<{ systemMessage: { systemMessage: string } }>
+    }
+    expect(slugsIn(out.injectSteps[0].systemMessage.systemMessage)).toEqual(["narrow", "middle"])
   })
 
   it("treats every scope as narrow when broad-files is above the repo size", () => {
@@ -149,7 +170,7 @@ describe("broad-record keyword filter (shared stemmed matcher)", () => {
   })
 })
 
-describe("briefing.broad-files setting", () => {
+describe("briefing settings", () => {
   it("defaults to 150 and reads an override", () => {
     const r = repo()
     expect(readConfig(r.root).config.briefing.broadFiles).toBe(150)
@@ -158,10 +179,11 @@ describe("briefing.broad-files setting", () => {
   })
 
   it("reports bad values and unknown keys by name", () => {
-    const r = repo().write(".chochin.yaml", "briefing:\n  broad-files: -1\n  wide: 2\n")
+    const r = repo().write(".chochin.yaml", "briefing:\n  broad-files: -1\n  mass-change: 0\n  wide: 2\n")
     expect(readConfig(r.root).errors).toEqual([
       "briefing.broad-files must be a whole number of at least 0",
-      "unknown setting briefing.wide; expected one of: broad-files",
+      "briefing.mass-change must be a whole number of at least 1",
+      "unknown setting briefing.wide; expected one of: broad-files, mass-change",
     ])
     r.write(".chochin.yaml", "briefing: 3\n")
     expect(readConfig(r.root).errors).toEqual(["briefing must be a map of settings"])

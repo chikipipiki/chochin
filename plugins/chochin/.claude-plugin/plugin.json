@@ -52,6 +52,14 @@
         ]
       }
     ],
+    "PermissionDenied": [
+      {
+        "matcher": "Bash|PowerShell|Monitor",
+        "hooks": [
+          { "type": "command", "command": "node \"${CLAUDE_PLUGIN_ROOT}/lib/chochin.mjs\" hook shell-denied --harness claude", "timeout": 10 }
+        ]
+      }
+    ],
     "Stop": [
       {
         "hooks": [

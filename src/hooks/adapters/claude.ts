@@ -41,8 +41,16 @@ export interface ClaudeHookInput {
   tool_use_id?: string
   tool_input?: ClaudeToolInput
   tool_response?: unknown
-  /** PostToolUseFailure: what failed (`Exit code 1`, …). Not read: a failed call carries no stdout. */
+  /**
+   * PostToolUseFailure: what failed. A shell command that ran and exited gives a first line `Exit code N`, then what it
+   * printed, stdout and stderr interleaved; without that line (the shell did not start) it is a message of Claude
+   * Code's own.
+   */
   error?: string
+  /** PostToolUseFailure: the call was aborted rather than failing on its own. */
+  is_interrupt?: boolean
+  /** PermissionDenied: why auto mode denied the call. Not read: any denied shell call ran nothing. */
+  reason?: string
   /** Stop: Claude Code is already continuing because some Stop hook blocked (chochin's or another's). */
   stop_hook_active?: boolean
   /**
@@ -86,6 +94,8 @@ export function claudeContext(opts: { platform?: string; env?: NodeJS.ProcessEnv
     skillName: "chochin:maintain",
     delivery: "inline",
     nativeRuleDirs: [CLAUDE_RULES_DIR],
+    nativeRulesOnShellView: true,
+    searchNamesOnly: true,
     budget: CLAUDE_BUDGET,
   }
 }
@@ -149,6 +159,24 @@ function shellStdout(response: unknown): string | undefined {
   if (response === null || typeof response !== "object" || Array.isArray(response)) return undefined
   const out = (response as Record<string, unknown>).stdout
   return typeof out === "string" ? out : undefined
+}
+
+/** The `Exit code N` line a shell call that ran and exited starts its PostToolUseFailure `error` with. */
+const EXIT_CODE_LINE = /^Exit code -?\d+[^\S\r\n]*(?:\r?\n|$)/
+/** A line Claude Code adds to a call it stopped for running too long. */
+const TIMED_OUT_LINE = /^Command timed out after /m
+
+/**
+ * What a failed shell call printed, from its PostToolUseFailure `error`: the text after the `Exit code N` line. `""`
+ * for a call that was aborted or timed out, or whose `error` has no such line (its output, if any, is not known to be
+ * whole).
+ */
+export function failedShellOutput(input: Pick<ClaudeHookInput, "error" | "is_interrupt">): string {
+  if (input.is_interrupt === true || typeof input.error !== "string") return ""
+  const exit = EXIT_CODE_LINE.exec(input.error)
+  if (!exit) return ""
+  const rest = input.error.slice(exit[0].length)
+  return TIMED_OUT_LINE.test(rest) ? "" : rest
 }
 
 /**
@@ -274,6 +302,11 @@ export class ClaudeAdapter extends BaseHarnessAdapter<ClaudeHookInput> {
         }
         return ""
       }
+      case "shell-denied": {
+        // PermissionDenied (auto mode refused the call): it never ran. No output, so the denial stands as it is.
+        this.engine.onShellDenied({ scope, toolUseId: nonEmptyString(input.tool_use_id) })
+        return ""
+      }
       case "post-read":
       case "post-failure": {
         // post-failure is PostToolUseFailure on a shell tool: a command that exited non-zero may still have changed files.
@@ -300,11 +333,12 @@ export class ClaudeAdapter extends BaseHarnessAdapter<ClaudeHookInput> {
             taskId: failed ? null : backgroundTaskId(input.tool_response),
             command: nonEmptyString(toolInput?.command) ?? "",
             shellKind: toolName === "PowerShell" ? "powershell" : "posix",
-            // PostToolUseFailure carries no stdout: grep's and rg's exit 1 is "no match", so a search there printed
-            // nothing (its files with matches, if any, are unknown; none is the reading that cannot over-brief).
-            output: failed ? "" : shellStdout(input.tool_response),
+            // A failed `&&` chain still names the files a search in it printed.
+            output: failed ? failedShellOutput(input) : shellStdout(input.tool_response),
             // It showed nothing whole either: a `chochin show` that failed (not found, say) marks no record known.
             failed,
+            // PostToolUseFailure takes no decision, so only PostToolUse's shell message blocks.
+            blocks: !failed,
             globstar: shellGlobstar(this.env.SHELL),
             cwd: base,
           },
