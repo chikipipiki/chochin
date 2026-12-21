@@ -2,7 +2,7 @@
 // status, title), not summarised, and left unseen, so a later read of a file under it, or its first edit, tells it.
 import { mkdtempSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
-import { join } from "node:path"
+import { join, relative, sep } from "node:path"
 import { afterEach, describe, expect, it } from "vitest"
 import { AgyAdapter } from "../../src/hooks/adapters/agy.ts"
 import { ClaudeAdapter, claudeContext, type ClaudeHookInput } from "../../src/hooks/adapters/claude.ts"
@@ -159,7 +159,8 @@ describe("a record only a search's lines drew is named, not summarised (Claude C
 })
 
 describe("parseShellCommand: which files only a search showed, and which a one-file view showed", () => {
-  const rels = (r: RepoFixture, set: ReadonlySet<string>): string[] => [...set].map((f) => f.slice(r.root.length + 1)).sort()
+  const rels = (r: RepoFixture, set: ReadonlySet<string>): string[] =>
+    [...set].map((f) => relative(r.root, f).split(sep).join("/")).sort()
 
   it.each<[string, string | undefined, string[], string[]]>([
     ["grep -rn const src/", LINES, ["src/a.ts", "src/b.ts"], []],
