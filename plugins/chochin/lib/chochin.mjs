@@ -13431,7 +13431,7 @@ var NoteSource = class {
       if (fresh.length === 0) continue;
       const earlier = all.length - fresh.length;
       const more = earlier > 0 ? ` (+${earlier} named earlier)` : "";
-      lines.push(`Writing ${rel}: records in force: ${fresh.map((n) => n.name).join(", ")}${more}.`);
+      lines.push(`${rel}: records in force: ${fresh.map((n) => n.name).join(", ")}${more}.`);
     }
     return lines.length > 0 ? lines.join("\n") : null;
   }
@@ -13895,14 +13895,17 @@ var HookEngine = class {
     if (byRoot.size === 0) return { deny: false, reason: "" };
     const agentSnapshot = this.store.read(scope.agentKey);
     const sessionSnapshot = scope.agentKey === scope.sessionKey ? agentSnapshot : this.store.read(scope.sessionKey);
+    const parentKey = scope.parentSessionKey && scope.parentSessionKey !== scope.sessionKey ? scope.parentSessionKey : null;
+    const parentSnapshot = parentKey ? this.store.read(parentKey) : null;
     const shownSet = new Set(agentSnapshot.shown);
     const editSources = this.sources.filter((s) => s.appliesOn.includes("edit"));
     const computedItems = this.editItems(byRoot, shownSet, ctx);
     const reminder = computedItems.length === 0 ? this.reminders(byRoot, shownSet) : { items: [], silent: [] };
     const writeKeys = [...byRoot].flatMap(([root, rels]) => rels.map((rel) => writeKey(root, rel)));
     const needsSessionUpdate = Boolean(sessionSnapshot.lastStopBlock) || [...byRoot].some(([root, rels]) => !filesNoted(sessionSnapshot, root, rels));
+    const needsParentUpdate = parentSnapshot !== null && (Boolean(parentSnapshot.lastStopBlock) || [...byRoot].some(([root, rels]) => !filesNoted(parentSnapshot, root, rels)));
     const needsAgentUpdate = computedItems.length > 0 || reminder.items.length > 0 || reminder.silent.length > 0;
-    if (!needsSessionUpdate && !needsAgentUpdate) return { deny: false, reason: "" };
+    if (!needsSessionUpdate && !needsAgentUpdate && !needsParentUpdate) return { deny: false, reason: "" };
     const updateSession = (state, paused) => {
       if (!paused) for (const [root, rels] of byRoot) noteFiles(state, root, rels);
       delete state.lastStopBlock;
@@ -13933,6 +13936,9 @@ var HookEngine = class {
       if (needsAgentUpdate) outcome = this.store.update(scope.agentKey, updateAgent);
       const paused = outcome.reason !== null;
       if (needsSessionUpdate) this.store.update(scope.sessionKey, (state) => updateSession(state, paused));
+    }
+    if (outcome.reason === null && parentKey && needsParentUpdate) {
+      this.store.update(parentKey, (state) => updateSession(state, false));
     }
     const { reason, context } = outcome;
     if (reason) return { deny: true, reason };
@@ -14011,6 +14017,8 @@ var HookEngine = class {
       for (const [root, rels] of byRoot) noteFiles(state, root, rels);
       delete state.lastStopBlock;
     };
+    const parentKey = scope.parentSessionKey && scope.parentSessionKey !== scope.sessionKey ? scope.parentSessionKey : null;
+    if (parentKey && parentKey !== scope.agentKey) this.store.update(parentKey, updateSession);
     if (scope.agentKey !== scope.sessionKey) this.store.update(scope.sessionKey, updateSession);
     return this.store.update(scope.agentKey, (state) => {
       dropSnapshot(state);
@@ -14092,19 +14100,29 @@ var HookEngine = class {
     const kept = this.store.read(scope.sessionKey).background ?? {};
     const live = new Set(running);
     const now = Date.now();
-    const ended = Object.keys(kept).filter((id) => !live.has(id));
-    const expired = Object.keys(kept).filter((id) => live.has(id) && now - kept[id].at >= BACKGROUND_TTL_MS);
+    const expired = Object.keys(kept).filter((id) => now - kept[id].at >= BACKGROUND_TTL_MS);
+    const ended = Object.keys(kept).filter((id) => !live.has(id) && now - kept[id].at < BACKGROUND_TTL_MS);
     if (ended.length === 0 && expired.length === 0) return none;
     const byRoot = compareRoots(ended.map((id) => kept[id]));
     const own = massChange(byRoot, ctx) === null;
+    const parentKey = scope.parentSessionKey && scope.parentSessionKey !== scope.sessionKey ? scope.parentSessionKey : null;
     this.store.update(scope.sessionKey, (state) => {
       const rest = Object.fromEntries(
         Object.entries(state.background ?? {}).filter(([id]) => !ended.includes(id) && !expired.includes(id))
       );
       if (Object.keys(rest).length > 0) state.background = rest;
       else delete state.background;
-      if (own) for (const [root, rels] of byRoot) noteFiles(state, root, rels);
+      if (own && byRoot.size > 0) {
+        for (const [root, rels] of byRoot) noteFiles(state, root, rels);
+        delete state.lastStopBlock;
+      }
     });
+    if (own && byRoot.size > 0 && parentKey) {
+      this.store.update(parentKey, (state) => {
+        for (const [root, rels] of byRoot) noteFiles(state, root, rels);
+        delete state.lastStopBlock;
+      });
+    }
     return byRoot;
   }
   /**
@@ -14124,9 +14142,13 @@ var HookEngine = class {
       for (const id of ids) takeSnapshot(state, id);
     });
     if (byRoot.size > 0 && massChange(byRoot, ctx) === null) {
-      this.store.update(scope.sessionKey, (state) => {
+      const note = (state) => {
         for (const [root, rels] of byRoot) noteFiles(state, root, rels);
-      });
+        delete state.lastStopBlock;
+      };
+      this.store.update(scope.sessionKey, note);
+      const parentKey = scope.parentSessionKey && scope.parentSessionKey !== scope.sessionKey ? scope.parentSessionKey : null;
+      if (parentKey) this.store.update(parentKey, note);
     }
     return byRoot;
   }
@@ -14194,9 +14216,10 @@ var HookEngine = class {
    */
   onStop(params, ctx) {
     const pass = { block: false, reason: "" };
-    const { scope } = params;
-    const foreground = this.heldForeground(scope, params.idle, ctx);
-    const background = params.runningTasks ? this.endedBackground(scope, params.runningTasks, ctx) : /* @__PURE__ */ new Map();
+    const stopParams = params.stopTurnKey ? params : { ...params, stopTurnKey: void 0 };
+    const { scope } = stopParams;
+    const foreground = this.heldForeground(scope, stopParams.idle, ctx);
+    const background = stopParams.runningTasks ? this.endedBackground(scope, stopParams.runningTasks, ctx) : /* @__PURE__ */ new Map();
     const queueChanges = () => {
       try {
         this.tellStopChanges(scope, foreground, null, ctx, false);
@@ -14204,21 +14227,21 @@ var HookEngine = class {
       } catch {
       }
     };
-    const continuing = params.alreadyContinuing === true && params.stopTurnKey === void 0;
-    if (continuing || params.handover === false) {
+    const continuing = stopParams.alreadyContinuing === true && stopParams.stopTurnKey === void 0;
+    if (continuing || stopParams.handover === false) {
       queueChanges();
       return pass;
     }
     let prepared = null;
     try {
-      prepared = this.prepareStop(params, ctx);
+      prepared = this.prepareStop(stopParams, ctx);
     } catch {
     }
     const budget = new Budget(ctx.budget);
     budget.spend(prepared && prepared.whole.length > 0 ? prepared.whole.join("\n") : null);
     let lines = [];
     try {
-      lines = prepared ? this.claimStop(params, prepared, budget) : [];
+      lines = prepared ? this.claimStop(stopParams, prepared, budget) : [];
     } catch {
     }
     if (lines.length === 0) {
@@ -14426,7 +14449,8 @@ function agyContext(opts = {}) {
 }
 function agyScope(input) {
   const id = firstString(input.conversationId);
-  return { agentKey: id, sessionKey: id };
+  const root = firstString(input.rootConversationId);
+  return { agentKey: id, sessionKey: id, parentSessionKey: root && root !== id ? root : null };
 }
 function workspaceDirsOf(input) {
   const paths = Array.isArray(input.workspacePaths) ? input.workspacePaths.filter((p) => typeof p === "string" && p.length > 0) : [];

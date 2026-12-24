@@ -233,7 +233,7 @@ class NoteSource implements BriefingSource {
       // CHOCHIN briefed-in-proportion-across-harnesses: the count keeps a short list from reading as all that applies.
       const earlier = all.length - fresh.length
       const more = earlier > 0 ? ` (+${earlier} named earlier)` : ""
-      lines.push(`Writing ${rel}: records in force: ${fresh.map((n) => n.name).join(", ")}${more}.`)
+      lines.push(`${rel}: records in force: ${fresh.map((n) => n.name).join(", ")}${more}.`)
     }
     return lines.length > 0 ? lines.join("\n") : null
   }
@@ -844,6 +844,9 @@ export class HookEngine {
     const agentSnapshot = this.store.read(scope.agentKey)
     const sessionSnapshot =
       scope.agentKey === scope.sessionKey ? agentSnapshot : this.store.read(scope.sessionKey)
+    const parentKey =
+      scope.parentSessionKey && scope.parentSessionKey !== scope.sessionKey ? scope.parentSessionKey : null
+    const parentSnapshot = parentKey ? this.store.read(parentKey) : null
     const shownSet = new Set<string>(agentSnapshot.shown)
 
     const editSources = this.sources.filter((s) => s.appliesOn.includes("edit"))
@@ -854,10 +857,13 @@ export class HookEngine {
 
     const needsSessionUpdate =
       Boolean(sessionSnapshot.lastStopBlock) || [...byRoot].some(([root, rels]) => !filesNoted(sessionSnapshot, root, rels))
+    const needsParentUpdate =
+      parentSnapshot !== null &&
+      (Boolean(parentSnapshot.lastStopBlock) || [...byRoot].some(([root, rels]) => !filesNoted(parentSnapshot, root, rels)))
     const needsAgentUpdate =
       computedItems.length > 0 || reminder.items.length > 0 || reminder.silent.length > 0
 
-    if (!needsSessionUpdate && !needsAgentUpdate) return { deny: false, reason: "" }
+    if (!needsSessionUpdate && !needsAgentUpdate && !needsParentUpdate) return { deny: false, reason: "" }
 
     // A paused edit has not written its file (and may never be sent again): only the re-sent edit notes it as the
     // session's own for Stop's comment check.
@@ -895,6 +901,9 @@ export class HookEngine {
       if (needsAgentUpdate) outcome = this.store.update(scope.agentKey, updateAgent)
       const paused = outcome.reason !== null
       if (needsSessionUpdate) this.store.update(scope.sessionKey, (state) => updateSession(state, paused))
+    }
+    if (outcome.reason === null && parentKey && needsParentUpdate) {
+      this.store.update(parentKey, (state) => updateSession(state, false))
     }
 
     const { reason, context } = outcome
@@ -985,7 +994,10 @@ export class HookEngine {
       for (const [root, rels] of byRoot) noteFiles(state, root, rels)
       delete state.lastStopBlock
     }
-    // A subagent's files go to the session first: if that update fails, nothing is marked and the records come back.
+    const parentKey =
+      scope.parentSessionKey && scope.parentSessionKey !== scope.sessionKey ? scope.parentSessionKey : null
+    // A subagent's files go to the session (and parent session) first: if that update fails, nothing is marked and the records come back.
+    if (parentKey && parentKey !== scope.agentKey) this.store.update(parentKey, updateSession)
     if (scope.agentKey !== scope.sessionKey) this.store.update(scope.sessionKey, updateSession)
     return this.store.update(scope.agentKey, (state): PostShellResult => {
       dropSnapshot(state)
@@ -1082,19 +1094,30 @@ export class HookEngine {
     const kept = this.store.read(scope.sessionKey).background ?? {}
     const live = new Set(running)
     const now = Date.now()
-    const ended = Object.keys(kept).filter((id) => !live.has(id))
-    const expired = Object.keys(kept).filter((id) => live.has(id) && now - kept[id].at >= BACKGROUND_TTL_MS)
+    const expired = Object.keys(kept).filter((id) => now - kept[id].at >= BACKGROUND_TTL_MS)
+    const ended = Object.keys(kept).filter((id) => !live.has(id) && now - kept[id].at < BACKGROUND_TTL_MS)
     if (ended.length === 0 && expired.length === 0) return none
     const byRoot = compareRoots(ended.map((id) => kept[id]))
     const own = massChange(byRoot, ctx) === null
+    const parentKey =
+      scope.parentSessionKey && scope.parentSessionKey !== scope.sessionKey ? scope.parentSessionKey : null
     this.store.update(scope.sessionKey, (state) => {
       const rest = Object.fromEntries(
         Object.entries(state.background ?? {}).filter(([id]) => !ended.includes(id) && !expired.includes(id)),
       )
       if (Object.keys(rest).length > 0) state.background = rest
       else delete state.background
-      if (own) for (const [root, rels] of byRoot) noteFiles(state, root, rels)
+      if (own && byRoot.size > 0) {
+        for (const [root, rels] of byRoot) noteFiles(state, root, rels)
+        delete state.lastStopBlock
+      }
     })
+    if (own && byRoot.size > 0 && parentKey) {
+      this.store.update(parentKey, (state) => {
+        for (const [root, rels] of byRoot) noteFiles(state, root, rels)
+        delete state.lastStopBlock
+      })
+    }
     return byRoot
   }
 
@@ -1115,9 +1138,14 @@ export class HookEngine {
       for (const id of ids) takeSnapshot(state, id)
     })
     if (byRoot.size > 0 && massChange(byRoot, ctx) === null) {
-      this.store.update(scope.sessionKey, (state) => {
+      const note = (state: SessionState): void => {
         for (const [root, rels] of byRoot) noteFiles(state, root, rels)
-      })
+        delete state.lastStopBlock
+      }
+      this.store.update(scope.sessionKey, note)
+      const parentKey =
+        scope.parentSessionKey && scope.parentSessionKey !== scope.sessionKey ? scope.parentSessionKey : null
+      if (parentKey) this.store.update(parentKey, note)
     }
     return byRoot
   }
@@ -1195,10 +1223,11 @@ export class HookEngine {
    */
   onStop(params: StopParams, ctx: HarnessContext): StopDecision {
     const pass: StopDecision = { block: false, reason: "" }
-    const { scope } = params
-    const foreground = this.heldForeground(scope, params.idle, ctx)
-    const background = params.runningTasks
-      ? this.endedBackground(scope, params.runningTasks, ctx)
+    const stopParams = params.stopTurnKey ? params : { ...params, stopTurnKey: undefined }
+    const { scope } = stopParams
+    const foreground = this.heldForeground(scope, stopParams.idle, ctx)
+    const background = stopParams.runningTasks
+      ? this.endedBackground(scope, stopParams.runningTasks, ctx)
       : new Map<string, string[]>()
     const queueChanges = (): void => {
       try {
@@ -1209,14 +1238,14 @@ export class HookEngine {
       }
     }
     // CHOCHIN checked-at-handover-only-checks-block: any Stop hook sets the flag; a turn key blocks once by signature.
-    const continuing = params.alreadyContinuing === true && params.stopTurnKey === undefined
-    if (continuing || params.handover === false) {
+    const continuing = stopParams.alreadyContinuing === true && stopParams.stopTurnKey === undefined
+    if (continuing || stopParams.handover === false) {
       queueChanges()
       return pass
     }
     let prepared: PreparedStop | null = null
     try {
-      prepared = this.prepareStop(params, ctx)
+      prepared = this.prepareStop(stopParams, ctx)
     } catch {
       // CHOCHIN hooks-fail-open: the checks are skipped this Stop; the shell-change messages are still queued.
     }
@@ -1224,7 +1253,7 @@ export class HookEngine {
     budget.spend(prepared && prepared.whole.length > 0 ? prepared.whole.join("\n") : null)
     let lines: string[] = []
     try {
-      lines = prepared ? this.claimStop(params, prepared, budget) : []
+      lines = prepared ? this.claimStop(stopParams, prepared, budget) : []
     } catch {
       // CHOCHIN hooks-fail-open: the check lines wait for the next Stop; the shell-change messages are still queued.
     }

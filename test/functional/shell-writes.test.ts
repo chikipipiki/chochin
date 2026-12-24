@@ -126,7 +126,7 @@ describe("claude shell writes (subprocess)", () => {
     ) as { hookSpecificOutput?: Record<string, unknown> }
     expect(out.hookSpecificOutput).toEqual({
       hookEventName: "PreToolUse",
-      additionalContext: "Writing src/service.cs: records in force: a (Decision A).",
+      additionalContext: "src/service.cs: records in force: a (Decision A).",
     })
   })
 })
@@ -195,7 +195,7 @@ describe("claude shell writes: background, commits, mixed changes, other repos (
     const out = claude("post-read", call, dir)
     expect(out.decision).toBe("block")
     expect(out.reason).toContain("rec-a")
-    expect(out.hookSpecificOutput?.additionalContext).toContain("Writing src/b/y.ts: records in force: rec-b (Rule B).")
+    expect(out.hookSpecificOutput?.additionalContext).toContain("src/b/y.ts: records in force: rec-b (Rule B).")
   })
 
   it("a command naming a file in another repo does not run that repo's core.fsmonitor", () => {

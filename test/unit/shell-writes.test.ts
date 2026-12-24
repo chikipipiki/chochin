@@ -346,8 +346,8 @@ describe("a mixed shell change keeps the other files' reminders", () => {
     })
     expect(out.reason).toContain("rec-a")
     expect(out.reason).not.toContain("rec-b")
-    expect(context(out)).toContain("Writing src/b/y.ts: records in force: rec-b (Rule B).")
-    expect(context(out)).not.toContain("Writing src/a/x.ts")
+    expect(context(out)).toContain("src/b/y.ts: records in force: rec-b (Rule B).")
+    expect(context(out)).not.toContain("src/a/x.ts: records in force")
     // Both files' records were told: no pause and no reminder at a later edit.
     expect(s.edit("src/b/y.ts")).toEqual({})
     expect(s.edit("src/a/x.ts")).toEqual({})
@@ -361,9 +361,9 @@ describe("a mixed shell change keeps the other files' reminders", () => {
     expect(s.stop([])).toEqual({})
     const reason = context(s.shell("true", () => {}, "tu-2"))
     expect(reason).toContain("src/a/x.ts, src/b/y.ts changed while your background shell command ran")
-    expect(reason.indexOf("changed while")).toBeLessThan(reason.indexOf("Writing src/b/y.ts"))
+    expect(reason.indexOf("changed while")).toBeLessThan(reason.indexOf("src/b/y.ts: records in force"))
     expect(reason).toContain("rec-a")
-    expect(reason).toContain("Writing src/b/y.ts: records in force: rec-b (Rule B).")
+    expect(reason).toContain("src/b/y.ts: records in force: rec-b (Rule B).")
     expect(s.edit("src/b/y.ts")).toEqual({})
     expect(s.edit("src/a/x.ts")).toEqual({})
   })
@@ -481,7 +481,7 @@ describe("first-write reminder (I2)", () => {
     const first = s.edit("src/service.cs")
     expect(first.hookSpecificOutput).toEqual({
       hookEventName: "PreToolUse",
-      additionalContext: expect.stringMatching(/^Writing src\/service\.cs: records in force: /),
+      additionalContext: expect.stringMatching(/^src\/service\.cs: records in force: /),
     })
     expect(first.hookSpecificOutput?.additionalContext).toContain("a (Decision A)")
     expect(first.hookSpecificOutput?.additionalContext).toContain("q (Open Q; undecided)")
@@ -516,7 +516,7 @@ describe("first-write reminder (I2)", () => {
     s.read("src/service.cs")
     const out = s.shell("sed -i '' s/a/b/ src/service.cs", () => r.write("src/service.cs", "changed\n"))
     expect(out.decision).toBeUndefined()
-    expect(out.hookSpecificOutput?.additionalContext).toBe("Writing src/service.cs: records in force: a (Decision A).")
+    expect(out.hookSpecificOutput?.additionalContext).toBe("src/service.cs: records in force: a (Decision A).")
     expect(s.shell("sed again", () => r.write("src/service.cs", "changed twice\n"), "tu-2")).toEqual({})
   })
 
@@ -532,7 +532,7 @@ describe("first-write reminder (I2)", () => {
       toolCall: { name: "edit_file", args: { Path: join(r.root, "src/service.cs") } },
     })
     expect(JSON.parse(out)).toEqual({ decision: "allow" })
-    expect(agy.handle("pre-invocation", base)).toContain("Writing src/service.cs: records in force: a (Decision A).")
+    expect(agy.handle("pre-invocation", base)).toContain("src/service.cs: records in force: a (Decision A).")
   })
 
   it("agy counts the records named earlier too", () => {
@@ -549,8 +549,8 @@ describe("first-write reminder (I2)", () => {
       agy.handle("pre-edit", { ...base, toolCall: { name: "edit_file", args: { Path: join(r.root, rel) } } })
       return agy.handle("pre-invocation", base)
     }
-    expect(write("src/f.ts")).toContain("Writing src/f.ts: records in force: a (Decision A).")
-    expect(write("src/b/x.ts")).toContain("Writing src/b/x.ts: records in force: b (Rule B) (+1 named earlier).")
+    expect(write("src/f.ts")).toContain("src/f.ts: records in force: a (Decision A).")
+    expect(write("src/b/x.ts")).toContain("src/b/x.ts: records in force: b (Rule B) (+1 named earlier).")
   })
 })
 
@@ -566,7 +566,7 @@ describe("first-write reminder names each record once per agent", () => {
     const s = new Session(r)
     s.read("src/f0.ts")
     const outs = files.map((f) => s.edit(f))
-    expect(outs[0].hookSpecificOutput?.additionalContext).toBe("Writing src/f0.ts: records in force: a (Decision A).")
+    expect(outs[0].hookSpecificOutput?.additionalContext).toBe("src/f0.ts: records in force: a (Decision A).")
     expect(outs.slice(1)).toEqual(Array(9).fill({}))
     // Every file's write key is marked: nothing is computed again for them.
     expect(files.map((f) => s.edit(f))).toEqual(Array(10).fill({}))
@@ -581,10 +581,10 @@ describe("first-write reminder names each record once per agent", () => {
       .write("src/b/y.ts", "y\n")
     const s = new Session(r)
     s.read("src/b/x.ts")
-    expect(s.edit("src/f.ts").hookSpecificOutput?.additionalContext).toBe("Writing src/f.ts: records in force: a (Decision A).")
+    expect(s.edit("src/f.ts").hookSpecificOutput?.additionalContext).toBe("src/f.ts: records in force: a (Decision A).")
     // a applies too: the count keeps the short list from reading as all that applies.
     expect(s.edit("src/b/x.ts").hookSpecificOutput?.additionalContext).toBe(
-      "Writing src/b/x.ts: records in force: b (Rule B) (+1 named earlier).",
+      "src/b/x.ts: records in force: b (Rule B) (+1 named earlier).",
     )
     expect(s.edit("src/b/y.ts")).toEqual({})
   })
@@ -597,7 +597,7 @@ describe("first-write reminder names each record once per agent", () => {
     expect(s.edit("src/f1.ts")).toEqual({})
     new ClaudeAdapter({ stateDir: s.dir, platform: "linux" }).handle("session-start", { session_id: s.session, cwd: r.root, source: "compact" })
     s.read("src/f2.ts")
-    expect(s.edit("src/f2.ts").hookSpecificOutput?.additionalContext).toBe("Writing src/f2.ts: records in force: a (Decision A).")
+    expect(s.edit("src/f2.ts").hookSpecificOutput?.additionalContext).toBe("src/f2.ts: records in force: a (Decision A).")
     expect(s.edit("src/f3.ts")).toEqual({})
   })
 
@@ -608,7 +608,7 @@ describe("first-write reminder names each record once per agent", () => {
     const out = s.shell("sed -i '' s/x/y/ src/f1.ts src/f2.ts src/f3.ts", () =>
       ["src/f1.ts", "src/f2.ts", "src/f3.ts"].forEach((f) => r.write(f, "y\n")),
     )
-    expect(out.hookSpecificOutput?.additionalContext).toBe("Writing src/f1.ts: records in force: a (Decision A).")
+    expect(out.hookSpecificOutput?.additionalContext).toBe("src/f1.ts: records in force: a (Decision A).")
     expect(s.edit("src/f2.ts")).toEqual({})
     expect(s.edit("src/f4.ts")).toEqual({})
   })
@@ -625,7 +625,7 @@ describe("first-write reminder names each record once per agent", () => {
     expect([edit("src/f0.ts"), edit("src/f1.ts"), edit("src/f2.ts")]).toEqual(Array(3).fill({ decision: "allow" }))
     const flushed = agy.handle("pre-invocation", base)
     expect(flushed.match(/records in force/g)).toHaveLength(1)
-    expect(flushed).toContain("Writing src/f0.ts: records in force: a (Decision A).")
+    expect(flushed).toContain("src/f0.ts: records in force: a (Decision A).")
     expect(edit("src/f3.ts")).toEqual({ decision: "allow" })
     expect(agy.handle("pre-invocation", base)).not.toContain("records in force")
   })

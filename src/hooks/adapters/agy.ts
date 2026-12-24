@@ -30,6 +30,7 @@ export interface AgyToolCall {
 
 export interface AgyHookInput {
   conversationId?: string
+  rootConversationId?: string
   workspacePaths?: string[]
   cwd?: string
   isCompact?: boolean
@@ -76,7 +77,8 @@ export function agyContext(opts: { bundle?: string; platform?: string } = {}): H
 
 export function agyScope(input: AgyHookInput): SessionScope {
   const id = firstString(input.conversationId)
-  return { agentKey: id, sessionKey: id }
+  const root = firstString(input.rootConversationId)
+  return { agentKey: id, sessionKey: id, parentSessionKey: root && root !== id ? root : null }
 }
 
 function workspaceDirsOf(input: AgyHookInput): string[] {

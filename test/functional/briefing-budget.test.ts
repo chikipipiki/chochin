@@ -131,6 +131,6 @@ describe("claude briefings under the budget (subprocess)", () => {
     const text = out.hookSpecificOutput?.additionalContext ?? ""
     expect(text.length).toBeLessThanOrEqual(BUDGET)
     expect(text).toContain("Queued ")
-    expect(text.trimEnd().endsWith("Writing src/service.cs: records in force: rs (Service rule).")).toBe(true)
+    expect(text.trimEnd().endsWith("src/service.cs: records in force: rs (Service rule).")).toBe(true)
   })
 })

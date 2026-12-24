@@ -341,3 +341,40 @@ describe("agy Stop: another Stop hook's continuation (continuationActive, else e
     expect(stop({ executionNum: 0 }).decision).toBe("continue")
   })
 })
+
+describe("heldForeground lastStopBlock clearing", () => {
+  it("clears lastStopBlock on a non-mass-change write and keeps it on zero files or a mass change", () => {
+    const r = makeRepo()
+    cleanups.push(r.cleanup)
+    r.write("docs/chochin/adr/a.md", record({ scope: ["nowhere/**"] }))
+    const dir = stateDir()
+    const store = new FileSessionStore(dir)
+    const run = (event: "pre-shell" | "stop", input: ClaudeHookInput): Out => {
+      if (event === "pre-shell") pastClockSlack()
+      const raw = new ClaudeAdapter({ stateDir: dir, platform: "darwin", env: {} }).handle(event, input)
+      return raw ? (JSON.parse(raw) as Out) : {}
+    }
+    const base = { session_id: "s", cwd: r.root, prompt_id: "p1", background_tasks: [] }
+
+    // Initial keyed Stop blocks and records lastStopBlock.
+    expect(run("stop", base).decision).toBe("block")
+    const sig = store.read("s").lastStopBlock
+    expect(sig).toBeTruthy()
+
+    // Cut-off shell call with zero changed files keeps lastStopBlock.
+    run("pre-shell", { ...base, tool_name: "Bash", tool_use_id: "t0", tool_input: { command: "true" } })
+    expect(run("stop", base)).toEqual({})
+    expect(store.read("s").lastStopBlock).toBe(sig)
+
+    // Cut-off shell call with a mass change (> default 30 files) keeps lastStopBlock.
+    run("pre-shell", { ...base, tool_name: "Bash", tool_use_id: "t1", tool_input: { command: "gen" } })
+    for (let i = 0; i < 35; i++) r.write(`src/m${i}.ts`, "x\n")
+    expect(run("stop", base)).toEqual({})
+    expect(store.read("s").lastStopBlock).toBe(sig)
+
+    // Cut-off shell call with a single changed file clears lastStopBlock so Stop re-checks on the same turn key.
+    run("pre-shell", { ...base, tool_name: "Bash", tool_use_id: "t2", tool_input: { command: "touch src/one.ts" } })
+    r.write("src/one.ts", "x\n")
+    expect(run("stop", base).decision).toBe("block")
+  })
+})

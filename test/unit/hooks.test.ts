@@ -36,7 +36,7 @@ import { isChochinExecutable, parseShellCommand, type ParseShellOptions } from "
 import { AdrBriefingSource, GUIDANCE_KEYS } from "../../src/hooks/sources/adr.ts"
 import { FileSessionStore, seen, type PendingItem } from "../../src/hooks/state.ts"
 import { locateRepos } from "../../src/hooks/workspace.ts"
-import { BUNDLE_PATH, PLUGIN_DIR, makeRepo, record, type RepoFixture } from "../fixture.ts"
+import { BUNDLE_PATH, PLUGIN_DIR, makeRepo, pastClockSlack, record, type RepoFixture } from "../fixture.ts"
 
 const filesIn = (cmd: string, cwd: string, opts?: ParseShellOptions): string[] =>
   parseShellCommand(cmd, cwd, opts).files
@@ -809,7 +809,7 @@ describe("Antigravity (agy) adapter & deferred delivery", () => {
         },
         { stateDir: stateDir(), bundle, platform: "darwin" },
       )
-      expect(agyScope({ conversationId: "conv-1" })).toEqual({ agentKey: "conv-1", sessionKey: "conv-1" })
+      expect(agyScope({ conversationId: "conv-1" })).toEqual({ agentKey: "conv-1", sessionKey: "conv-1", parentSessionKey: null })
       expect(locateRepos([r.root, join(r.root, "src")])).toEqual([{ root: r.root, label: null }])
       const text = injectedText(raw)
       expect(text).toContain("This repo keeps its architecture decisions as records in docs/chochin/adr/ (chochin).")
@@ -1751,7 +1751,11 @@ describe("FileSessionStore resilience", () => {
       agentKey: null,
       sessionKey: null,
     })
-    expect(agyScope({ conversationId: 99 as unknown as string })).toEqual({ agentKey: null, sessionKey: null })
+    expect(agyScope({ conversationId: 99 as unknown as string })).toEqual({
+      agentKey: null,
+      sessionKey: null,
+      parentSessionKey: null,
+    })
 
     const claude = new ClaudeAdapter({ stateDir: dir, platform: "linux" })
     expect(
@@ -1914,7 +1918,7 @@ describe("HookEngine plug-and-play extensibility", () => {
     const reminder = JSON.parse(claude.handle("pre-edit", edit(r, "src/service.cs"))) as ClaudeHookOutput
     expect(reminder.hookSpecificOutput?.permissionDecision).toBeUndefined()
     expect(reminder.hookSpecificOutput?.additionalContext).toBe(
-      "Writing src/service.cs: records in force: a (Decision A).",
+      "src/service.cs: records in force: a (Decision A).",
     )
 
     const agy = new AgyAdapter({ engine: customEngine, bundle: BUNDLE_PATH })
@@ -1982,5 +1986,160 @@ describe("HookEngine plug-and-play extensibility", () => {
         }),
       ),
     ).toEqual({ decision: "allow" })
+  })
+})
+
+describe("Group 2 hardening", () => {
+  it("normalizes empty stopTurnKey to undefined in HookEngine.onStop", () => {
+    const r = repo().write("src/dirty.ts", "export const dirty = true\n")
+    const store = new FileSessionStore(stateDir())
+    const alwaysBlock: StopCheck = {
+      id: "always-block",
+      prepare: (): PreparedStopCheck => ({ flagKeys: [], format: () => ["blocked"] }),
+    }
+    const engine = new HookEngine(store, [], [alwaysBlock])
+    const decision = engine.onStop(
+      {
+        scope: { agentKey: "s-empty", sessionKey: "s-empty" },
+        workspaceDirs: [r.root],
+        alreadyContinuing: true,
+        stopTurnKey: "",
+      },
+      agyContext({ bundle: BUNDLE_PATH }),
+    )
+    expect(decision).toEqual({ block: false, reason: "" })
+  })
+
+  it("agyScope sets parentSessionKey when rootConversationId differs from conversationId, and null otherwise", () => {
+    expect(agyScope({ conversationId: "sub-1", rootConversationId: "root-1" })).toEqual({
+      agentKey: "sub-1",
+      sessionKey: "sub-1",
+      parentSessionKey: "root-1",
+    })
+    expect(agyScope({ conversationId: "root-1", rootConversationId: "root-1" })).toEqual({
+      agentKey: "root-1",
+      sessionKey: "root-1",
+      parentSessionKey: null,
+    })
+    expect(agyScope({ conversationId: "root-1" })).toEqual({
+      agentKey: "root-1",
+      sessionKey: "root-1",
+      parentSessionKey: null,
+    })
+    expect(agyScope({ conversationId: "root-1", rootConversationId: "" })).toEqual({
+      agentKey: "root-1",
+      sessionKey: "root-1",
+      parentSessionKey: null,
+    })
+  })
+
+  it("propagates agy subagent written files to parent session across pre-edit, shell write, and heldForeground while keeping Stop checks scoped", () => {
+    const LONG = "// one\n// two\n// three\nexport const x = 1\n"
+    const r = repo()
+      .write("docs/chochin/adr/a.md", record({ title: "Decision A", scope: ["src/**"] }))
+      .write("src/sub-edit.ts", "export const a = 0\n")
+      .write("src/sub-shell.ts", "export const b = 0\n")
+      .write("src/sub-held.ts", "export const c = 0\n")
+      .write("src/parent.ts", "export const p = 0\n")
+      .commit()
+    const dir = stateDir()
+    const store = new FileSessionStore(dir)
+    const agy = new AgyAdapter({ store, bundle: BUNDLE_PATH })
+    const parent = { conversationId: "root-1", workspacePaths: [r.root], cwd: r.root }
+    const sub = { conversationId: "sub-1", rootConversationId: "root-1", workspacePaths: [r.root], cwd: r.root }
+
+    // Parent writes its own file with a long comment.
+    JSON.parse(
+      agy.handle("pre-edit", {
+        ...parent,
+        toolCall: { id: "pe-p", name: "edit_file", args: { Path: join(r.root, "src/parent.ts") } },
+      }),
+    )
+    JSON.parse(
+      agy.handle("pre-edit", {
+        ...parent,
+        toolCall: { id: "pe-p2", name: "edit_file", args: { Path: join(r.root, "src/parent.ts") } },
+      }),
+    )
+    r.write("src/parent.ts", LONG)
+    pastClockSlack()
+    // Seed parent lastStopBlock to verify paused subagent edit does NOT clear it.
+    store.update("root-1", (state) => {
+      state.lastStopBlock = "parent-block-sig"
+    })
+
+    // Subagent pre-edit paused: must NOT propagate file or clear parent lastStopBlock.
+    const paused = JSON.parse(
+      agy.handle("pre-edit", {
+        ...sub,
+        toolCall: { id: "pe-1", name: "edit_file", args: { Path: join(r.root, "src/sub-edit.ts") } },
+      }),
+    ) as AgyDecisionOutput
+    expect(paused.decision).toBe("deny")
+    expect(store.read("root-1").lastStopBlock).toBe("parent-block-sig")
+    expect(store.read("root-1").files?.[r.root] ?? []).not.toContain("src/sub-edit.ts")
+
+    // Subagent pre-edit retry (allowed): DOES propagate file & clear parent lastStopBlock.
+    const allowed = JSON.parse(
+      agy.handle("pre-edit", {
+        ...sub,
+        toolCall: { id: "pe-2", name: "edit_file", args: { Path: join(r.root, "src/sub-edit.ts") } },
+      }),
+    ) as AgyDecisionOutput
+    expect(allowed.decision).toBe("allow")
+    r.write("src/sub-edit.ts", LONG)
+    expect(store.read("root-1").lastStopBlock).toBeUndefined()
+    expect(store.read("root-1").files?.[r.root]).toContain("src/sub-edit.ts")
+
+    // Subagent post-read shell write: propagates to parent & clears parent lastStopBlock.
+    store.update("root-1", (state) => {
+      state.lastStopBlock = "parent-block-sig-2"
+    })
+    pastClockSlack()
+    agy.handle("pre-shell", {
+      ...sub,
+      toolCall: { id: "sh-1", name: "run_command", args: { CommandLine: "echo hi > src/sub-shell.ts" } },
+    })
+    r.write("src/sub-shell.ts", LONG)
+    agy.handle("post-read", {
+      ...sub,
+      toolCall: { id: "sh-1", name: "run_command", args: { CommandLine: "echo hi > src/sub-shell.ts" } },
+      result: "Command exited with code 0.\n",
+    })
+    expect(store.read("root-1").lastStopBlock).toBeUndefined()
+    expect(store.read("root-1").files?.[r.root]).toContain("src/sub-shell.ts")
+
+    // Subagent heldForeground cut-off call: propagates to parent on subagent Stop.
+    store.update("root-1", (state) => {
+      state.lastStopBlock = "parent-block-sig-3"
+    })
+    pastClockSlack()
+    agy.handle("pre-shell", {
+      ...sub,
+      toolCall: { id: "sh-2", name: "run_command", args: { CommandLine: "echo hi > src/sub-held.ts" } },
+    })
+    r.write("src/sub-held.ts", LONG)
+
+    // Subagent Stop checks ONLY subagent's own files (not parent.ts), while propagating sub-held.ts to parent.
+    const subStop = JSON.parse(
+      agy.handle("stop", { ...sub, terminationReason: "NO_TOOL_CALL", fullyIdle: true, lastUserInput: "t1" }),
+    ) as AgyDecisionOutput
+    expect(subStop.decision).toBe("continue")
+    expect(subStop.reason).toContain("src/sub-edit.ts:1")
+    expect(subStop.reason).toContain("src/sub-shell.ts:1")
+    expect(subStop.reason).toContain("src/sub-held.ts:1")
+    expect(subStop.reason).not.toContain("src/parent.ts:1")
+    expect(store.read("root-1").lastStopBlock).toBeUndefined()
+    expect(store.read("root-1").files?.[r.root]).toContain("src/sub-held.ts")
+
+    // Parent Stop checks its own file AND the propagated subagent files.
+    const parentStop = JSON.parse(
+      agy.handle("stop", { ...parent, terminationReason: "NO_TOOL_CALL", fullyIdle: true, lastUserInput: "t1" }),
+    ) as AgyDecisionOutput
+    expect(parentStop.decision).toBe("continue")
+    expect(parentStop.reason).toContain("src/parent.ts:1")
+    expect(parentStop.reason).toContain("src/sub-edit.ts:1")
+    expect(parentStop.reason).toContain("src/sub-shell.ts:1")
+    expect(parentStop.reason).toContain("src/sub-held.ts:1")
   })
 })
