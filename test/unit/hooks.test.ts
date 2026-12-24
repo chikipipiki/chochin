@@ -1392,6 +1392,64 @@ describe("generalized rules.ts & two-pass mirror dedupe", () => {
     expect(matchScopedRules(r.root, ["src/a.ts"]).items).toEqual([])
   })
 
+  it("evaluates negation globs in order across .claude/rules and .agents/rules", () => {
+    const r = repo()
+      .write(".claude/rules/no-tests.md", '---\npaths: ["src/**/*.ts", "!*.test.ts"]\n---\n\n# No tests\n')
+      .write(
+        ".claude/rules/mixed-neg.md",
+        '---\npaths: ["src/**/*.ts", "!/src/generated/**"]\n---\n\n# Mixed rooted neg\n',
+      )
+      .write(
+        ".claude/rules/mixed-pos.md",
+        '---\npaths: ["/src/**/*.ts", "!src/generated/**"]\n---\n\n# Mixed rooted pos\n',
+      )
+      .write(
+        ".claude/rules/reincluded.md",
+        '---\npaths: ["src/**/*.ts", "!src/generated/**", "src/generated/keep.ts"]\n---\n\n# Reincluded\n',
+      )
+      .write(".claude/rules/neg-only.md", '---\npaths: ["!*.test.ts"]\n---\n\n# Neg only\n')
+      .write(".claude/rules/bare-bang.md", '---\npaths: ["src/**/*.ts", "!"]\n---\n\n# Bare bang\n')
+      .write(
+        ".agents/rules/neg-agents.md",
+        '---\ntrigger: glob\nglobs: "src/**/*.ts, !src/generated/**"\n---\n\n# Agents neg\n',
+      )
+      .write(".claude/rules/extglob.md", '---\npaths: ["!(dist|build)/**/*.ts"]\n---\n\n# Extglob\n')
+      .write(".claude/rules/extglob-base.md", '---\npaths: ["!(*.test.ts)"]\n---\n\n# Extglob base\n')
+      .write(".claude/rules/no-ancestor-match.md", '---\npaths: ["**/*.md", "!**/tmp/**", "!**/var/**"]\n---\n\n# No ancestor\n')
+    const files = (rel: string): string[] => matchScopedRules(r.root, [rel]).items.map((i) => i.data.file as string)
+
+    expect(files("src/a.ts")).toContain(".claude/rules/no-tests.md")
+    expect(files("src/a.test.ts")).not.toContain(".claude/rules/no-tests.md")
+    expect(files("src/sub/b.test.ts")).not.toContain(".claude/rules/no-tests.md")
+    expect(files("README.md")).toEqual([".claude/rules/extglob-base.md", ".claude/rules/no-ancestor-match.md"])
+
+    expect(files("src/a.ts")).toContain(".claude/rules/mixed-neg.md")
+    expect(files("src/generated/a.ts")).not.toContain(".claude/rules/mixed-neg.md")
+    expect(files("src/a.ts")).toContain(".claude/rules/mixed-pos.md")
+    expect(files("src/generated/a.ts")).not.toContain(".claude/rules/mixed-pos.md")
+
+    expect(files("src/generated/drop.ts")).not.toContain(".claude/rules/reincluded.md")
+    expect(files("src/generated/keep.ts")).toContain(".claude/rules/reincluded.md")
+
+    expect(files("src/a.ts")).not.toContain(".claude/rules/neg-only.md")
+    expect(files("src/a.test.ts")).not.toContain(".claude/rules/neg-only.md")
+
+    expect(files("src/a.ts")).toContain(".claude/rules/bare-bang.md")
+
+    expect(files("src/a.ts")).toContain(".agents/rules/neg-agents.md")
+    expect(files("src/generated/a.ts")).not.toContain(".agents/rules/neg-agents.md")
+
+    expect(files("src/a.ts")).toContain(".claude/rules/extglob.md")
+    expect(files("dist/a.ts")).not.toContain(".claude/rules/extglob.md")
+    expect(files("build/a.ts")).not.toContain(".claude/rules/extglob.md")
+    expect(files("src/a.ts")).toContain(".claude/rules/extglob-base.md")
+    expect(files("src/a.test.ts")).not.toContain(".claude/rules/extglob-base.md")
+
+    // Relative negation (!**/tmp/**, !**/var/**) must match only repo-relative paths, not ancestor dirs of r.root.
+    expect(files("README.md")).toContain(".claude/rules/no-ancestor-match.md")
+    expect(files("tmp/notes.md")).not.toContain(".claude/rules/no-ancestor-match.md")
+  })
+
   it("discovers nested rule files under .claude/rules/nested/sub.md", () => {
     const r = repo().write(
       ".claude/rules/nested/sub.md",

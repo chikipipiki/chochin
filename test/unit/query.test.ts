@@ -107,6 +107,24 @@ describe("search", () => {
     ])
   })
 
+  it("includes unmatched query words in the share ceiling without changing score or ranking", () => {
+    const r = repo().write(
+      "docs/chochin/adr/auth.md",
+      record({ date: "2026-01-01", title: "Auth", decision: "Use auth.", body: "## Context\n\nC.\n\n## Decision\n\nUse auth.\n\n## Why\n\nAuth.\n\n## Consequences\n\nX.\n\n## Reuse\n\nR.\n" }),
+    )
+    const found = search(
+      new RecordRepository(r.root).loadAll(),
+      "auth oauth2 pkce refresh",
+      {},
+      Vocabulary.load(r.root),
+    )
+    expect(found).toHaveLength(1)
+    expect(found[0].record.slug).toBe("auth")
+    // All four words weigh ln(1 + 1 / 1) = ln 2; "auth" earns all 6 points, the other three earn 0.
+    expect(found[0].score).toBe(Math.round(6 * Math.log(2) * 1e9) / 1e9)
+    expect(found[0].share).toBeCloseTo(1 / 4, 9)
+  })
+
   it("ranks a record matching two rare words above one matching three common ones", () => {
     // "colour pair open close menu": open and close are in every filler, pair in three of them, colour and menu in one record.
     const r = repo()

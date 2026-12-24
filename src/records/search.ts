@@ -72,9 +72,10 @@ const rounded = (n: number): number => Math.round(n * 1e9) / 1e9
  * - +2 for a Decision, Context, or Reuse match — or, failing that, a tag name/keyword match on one of its own tags
  * - +1 for a match in any remaining section
  * and weighs its rarity, `ln(1 + N / df)`: N records searched (after the filter), df of them matched by the word in
- * any field or through an own tag, so a word in every record weighs least (ln 2), never 0. A record's score is the
- * sum of points times weight over the query words; records matching any word are returned, by score, then newest
- * first.
+ * any field or through an own tag, so a word in every record weighs least (ln 2), never 0. An unmatched query word
+ * (`df = 0`) contributes the same ceiling weight as a word in one record (`ln(1 + N)`) so `share` reflects unmatched
+ * words. A record's score is the sum of points times weight over the query words; records matching any word are
+ * returned, by score, then newest first.
  */
 export function search(
   records: readonly AdrRecord[],
@@ -125,7 +126,7 @@ export function search(
 
   const weights = terms.map((_, i) => {
     const df = hits.filter((h) => h.points[i] > 0).length
-    return df === 0 ? 0 : Math.log(1 + searched.length / df)
+    return Math.log(1 + searched.length / (df || 1))
   })
   const ceiling = weights.reduce((sum, w) => sum + FULL_POINTS * w, 0)
   return hits

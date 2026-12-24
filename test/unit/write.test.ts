@@ -82,6 +82,19 @@ describe("new", () => {
     expect(mention.cli("new", "queries").out).toBe("docs/chochin/adr/queries.md")
   })
 
+  it("does not flag a single-word hit when the rest of the slug has no matches", () => {
+    const r = repo().write(
+      "docs/chochin/adr/auth.md",
+      record({
+        title: "Auth",
+        body: "## Context\n\nC.\n\n## Decision\n\nUse auth.\n\n## Why\n\nAuth.\n\n## Consequences\n\nX.\n\n## Reuse\n\nR.\n",
+      }),
+    )
+    const { code, out } = r.cli("new", "auth-oauth2-pkce-refresh")
+    expect(code).toBe(0)
+    expect(out).toBe("docs/chochin/adr/auth-oauth2-pkce-refresh.md")
+  })
+
   it("--supersedes links the new record to the old one", () => {
     const r = repo().write("docs/chochin/adr/old.md", record())
     expect(r.cli("new", "fresh", "--supersedes", "old").code).toBe(0)
