@@ -1221,7 +1221,7 @@ describe("Antigravity (agy) adapter & deferred delivery", () => {
       expect(out).toEqual({ decision: "allow" })
     })
 
-    it("still checks while a background command runs (fullyIdle: false): agy compares shell calls at their post hook", () => {
+    it("treats fullyIdle: false as no handover (active subagents / non-daemon tasks) and returns decision: allow", () => {
       const r = repo().write("docs/chochin/adr/a.md", broken)
       const out = JSON.parse(
         handleAgy(
@@ -1230,8 +1230,59 @@ describe("Antigravity (agy) adapter & deferred delivery", () => {
           { stateDir: stateDir(), bundle: BUNDLE_PATH },
         ),
       ) as AgyDecisionOutput
-      expect(out.decision).toBe("continue")
-      expect(out.reason).toContain("scope glob matches no file: nowhere/**")
+      expect(out).toEqual({ decision: "allow" })
+    })
+
+    it("ignores empty lastUserInput as a turn key so continuationActive: true allows Stop", () => {
+      const r = repo().write("docs/chochin/adr/a.md", broken)
+      const opts: AgyAdapterOptions = { stateDir: stateDir(), bundle: BUNDLE_PATH }
+      const allow = JSON.parse(
+        handleAgy(
+          "stop",
+          {
+            conversationId: "s-empty-turn",
+            workspacePaths: [r.root],
+            terminationReason: "NO_TOOL_CALL",
+            lastUserInput: "",
+            continuationActive: true,
+          },
+          opts,
+        ),
+      ) as AgyDecisionOutput
+      expect(allow).toEqual({ decision: "allow" })
+      const cont = JSON.parse(
+        handleAgy(
+          "stop",
+          {
+            conversationId: "s-empty-turn",
+            workspacePaths: [r.root],
+            terminationReason: "NO_TOOL_CALL",
+            lastUserInput: "",
+            continuationActive: false,
+          },
+          opts,
+        ),
+      ) as AgyDecisionOutput
+      expect(cont.decision).toBe("continue")
+    })
+
+    it("skips onPostRead for READ_TOOLS when input.error is non-empty", () => {
+      const r = repo()
+        .write("docs/chochin/adr/a.md", record({ scope: ["src/**"] }))
+        .write("src/a.ts", "export const a = 1\n")
+        .commit()
+      const opts: AgyAdapterOptions = { stateDir: stateDir(), bundle: BUNDLE_PATH }
+      const base = { conversationId: "s-read-err", workspacePaths: [r.root], cwd: r.root }
+      handleAgy(
+        "post-read",
+        {
+          ...base,
+          toolCall: { name: "read_file", args: { Path: join(r.root, "src/a.ts") } },
+          error: "file does not exist",
+        },
+        opts,
+      )
+      expect(handleAgy("pre-invocation", base, opts)).toBe("{}")
     })
 
     it("never loops on identical lint errors within the same user turn even if continuationActive is omitted", () => {
@@ -1499,7 +1550,7 @@ describe("unborn HEAD and agy Stop loop-breaker recovery", () => {
       conversationId: "agy-repeat",
       workspacePaths: [r.root],
       terminationReason: "NO_TOOL_CALL",
-      lastUserInput: "",
+      lastUserInput: "fix lint",
     }
 
     const first = JSON.parse(handleAgy("stop", payload, { stateDir: dir, bundle: BUNDLE_PATH })) as AgyDecisionOutput

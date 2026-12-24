@@ -10872,25 +10872,38 @@ var Budget = class {
     if (text) this.remaining -= text.length + 1;
   }
 };
+function supersededBy(item, keys) {
+  return item.keys.some((k) => keys.has(k)) || typeof item.data.record === "string" && keys.has(item.data.record);
+}
 function enqueue(state, items, silentShownKeys = []) {
   const shown = new Set(state.shown);
   for (const key of silentShownKeys) shown.add(key);
   state.shown = [...shown];
+  if (silentShownKeys.length > 0 && state.pending.some((p) => supersededBy(p, shown))) {
+    state.pending = state.pending.filter((p) => !supersededBy(p, shown));
+  }
   const queuedKeys = /* @__PURE__ */ new Set();
   for (const existing of state.pending) {
     for (const key of existing.keys) queuedKeys.add(key);
   }
+  const addedKeys = /* @__PURE__ */ new Set();
   for (const item of items) {
-    if (item.keys.some((k) => shown.has(k) || queuedKeys.has(k))) continue;
+    if (supersededBy(item, shown) || supersededBy(item, queuedKeys)) continue;
     state.pending.push(item);
-    for (const k of item.keys) queuedKeys.add(k);
+    for (const k of item.keys) {
+      queuedKeys.add(k);
+      addedKeys.add(k);
+    }
+  }
+  if (addedKeys.size > 0 && state.pending.some((p) => typeof p.data.record === "string" && addedKeys.has(p.data.record))) {
+    state.pending = state.pending.filter((p) => !(typeof p.data.record === "string" && addedKeys.has(p.data.record)));
   }
 }
 function unseen(items, shown) {
   const taken = /* @__PURE__ */ new Set();
   const out = [];
   for (const item of items) {
-    if (item.keys.some((k) => shown.has(k) || taken.has(k))) continue;
+    if (supersededBy(item, shown) || supersededBy(item, taken)) continue;
     for (const k of item.keys) taken.add(k);
     out.push(item);
   }
@@ -10938,8 +10951,8 @@ function settle(state, rendered, rest = []) {
     }
   }
   if (added) state.shown = [...shown];
-  if (state.pending.some((p) => p.keys.some((k) => shown.has(k)))) {
-    state.pending = state.pending.filter((p) => !p.keys.some((k) => shown.has(k)));
+  if (state.pending.some((p) => supersededBy(p, shown))) {
+    state.pending = state.pending.filter((p) => !supersededBy(p, shown));
   }
   enqueue(state, rest);
 }
@@ -12327,7 +12340,7 @@ function dirsBelow(dir) {
     }
     for (const entry of entries.sort((a, b) => a.name < b.name ? -1 : a.name > b.name ? 1 : 0)) {
       if (out.length >= MAX_GLOBSTAR_DIRS) break;
-      if (!entry.isDirectory() || entry.name.startsWith(".")) continue;
+      if (!entry.isDirectory() || entry.name.startsWith(".") || entry.name === "node_modules") continue;
       out.push(join12(out[k], entry.name));
     }
   }
@@ -13609,7 +13622,7 @@ var HookEngine = class {
     const told = new Set(state.shown);
     const renderPause = (xs) => renderBriefing(xs, editSources, ctx, { mode: "edit", rel, shown: told });
     const queue = unseen(
-      state.pending.filter((p) => !p.keys.some((k) => keys.has(k))),
+      state.pending.filter((p) => !supersededBy(p, keys)),
       new Set(state.shown)
     );
     const first = fitItems(items.slice(0, 1), editSources, renderPause, budget.total, budget.total);
@@ -13624,7 +13637,7 @@ var HookEngine = class {
     for (const item of queued.items) item.marks?.forEach((k) => told.add(k));
     const paused = fitItems(items, editSources, renderPause, budget.remaining, budget.total);
     if (paused.items.length === 0 || paused.text === null) return null;
-    state.pending = state.pending.filter((p) => !p.keys.some((k) => keys.has(k)));
+    state.pending = state.pending.filter((p) => !supersededBy(p, keys));
     settle(state, [...queued.items, ...paused.items], paused.rest);
     return [queued.text, paused.text].filter(Boolean).join("\n");
   }
@@ -14008,7 +14021,7 @@ var HookEngine = class {
         const blocking = blocks && ctx.delivery === "inline";
         const changes = surviving.map((item) => shellChange(item, label, { blocking }));
         const keys = new Set(changes.flatMap((i) => i.keys));
-        state.pending = state.pending.filter((p) => !p.keys.some((k) => keys.has(k)));
+        state.pending = state.pending.filter((p) => !supersededBy(p, keys));
         if (ctx.delivery !== "inline") {
           markShown(state, reminder.held);
           enqueue(state, [...changes, ...reminder.items]);
@@ -14147,7 +14160,7 @@ var HookEngine = class {
       if (surviving.length > 0) {
         const changes = surviving.map((item) => shellChange(item, label, { background }));
         const keys = new Set(changes.flatMap((i) => i.keys));
-        state.pending = state.pending.filter((p) => !p.keys.some((k) => keys.has(k)));
+        state.pending = state.pending.filter((p) => !supersededBy(p, keys));
         if (!budget) {
           markShown(state, reminder.held);
           enqueue(state, [...changes, ...reminder.items]);
@@ -14355,6 +14368,9 @@ function quotePath(path, platform = process.platform) {
   if (platform === "win32") return `"${path.replaceAll('"', '\\"')}"`;
   return `'${path.replaceAll("'", "'\\''")}'`;
 }
+function shellGlobstar(shell) {
+  return /(^|[\\/])zsh(\.exe)?$/i.test(shell ?? "");
+}
 var BaseHarnessAdapter = class {
   engine;
   constructor(engine) {
@@ -14403,8 +14419,8 @@ function agyContext(opts = {}) {
     delivery: "deferred",
     nativeRuleDirs: [],
     nativeRulesOnShellView: false,
-    // Whether agy shows the agent a pre-edit deny's reason is unverified: a search keeps its full summaries here.
-    searchNamesOnly: false,
+    // Live probe verified agy shows PreToolUse deny reasons to the agent.
+    searchNamesOnly: true,
     budget: AGY_BUDGET
   };
 }
@@ -14440,21 +14456,32 @@ function firstString(...values) {
   }
   return null;
 }
+var TRUNCATION_BANNER = /^The tool's output was truncated[^\n]*\r?\n\r?\nHere is a preview[^\n]*:(?:[^\S\n]*\r?\n)+/;
+var DURATION_HEADER = /^Duration:[^\n]*(?:[^\S\n]*\r?\n)+/;
 var EXIT_HEADER = /^Command exited with code (-?\d+)\.[^\S\n]*(?:\r?\n|$)/;
 var OUTPUT_HEADER = /^\s*Command output:[^\S\n]*(?:\r?\n|$)/;
+function stripAgyShellPrefix(result) {
+  let text = result;
+  const truncated = TRUNCATION_BANNER.exec(text);
+  if (truncated) text = text.slice(truncated[0].length);
+  const duration = DURATION_HEADER.exec(text);
+  if (duration) text = text.slice(duration[0].length);
+  return text;
+}
 function agyShellOutput(input) {
   const { result } = input;
   if (typeof result !== "string") return firstString(input.error) ? "" : void 0;
-  const exit = EXIT_HEADER.exec(result);
+  const stripped = stripAgyShellPrefix(result);
+  const exit = EXIT_HEADER.exec(stripped);
   if (!exit) return result;
-  const rest = result.slice(exit[0].length);
+  const rest = stripped.slice(exit[0].length);
   const output = OUTPUT_HEADER.exec(rest);
   return output ? rest.slice(output[0].length) : "";
 }
 function agyShellFailed(input) {
   if (firstString(input.error)) return true;
   if (typeof input.result !== "string") return false;
-  const exit = EXIT_HEADER.exec(input.result);
+  const exit = EXIT_HEADER.exec(stripAgyShellPrefix(input.result));
   return exit !== null && Number(exit[1]) !== 0;
 }
 function shellCwd(args, cwd) {
@@ -14466,8 +14493,10 @@ function shellCwd(args, cwd) {
 var AgyAdapter = class extends BaseHarnessAdapter {
   name = "agy";
   context;
+  env;
   constructor(opts = {}) {
     super(opts.engine ?? createDefaultHookEngine(opts.store ?? new FileSessionStore(opts.stateDir)));
+    this.env = opts.env ?? process.env;
     this.context = agyContext(opts);
   }
   noop(event) {
@@ -14517,8 +14546,10 @@ var AgyAdapter = class extends BaseHarnessAdapter {
         const name = firstString(input.toolCall?.name) ?? "";
         const args = parseToolArgs(input.toolCall);
         if (READ_TOOLS.has(name)) {
-          const file = firstString(args.Path, args.AbsolutePath, args.file_path);
-          if (file) this.engine.onPostRead({ scope, files: [file], cwd }, this.context);
+          if (!firstString(input.error)) {
+            const file = firstString(args.Path, args.AbsolutePath, args.file_path);
+            if (file) this.engine.onPostRead({ scope, files: [file], cwd }, this.context);
+          }
         } else if (SHELL_TOOLS.has(name)) {
           const command = firstString(args.CommandLine, args.command);
           if (command) {
@@ -14529,8 +14560,7 @@ var AgyAdapter = class extends BaseHarnessAdapter {
                 command,
                 output: agyShellOutput(input),
                 failed: agyShellFailed(input),
-                // How run_command's shell expands `**/` is not known: as `*`.
-                globstar: false,
+                globstar: shellGlobstar(this.env.SHELL),
                 cwd: shellCwd(args, cwd)
               },
               this.context
@@ -14552,11 +14582,12 @@ var AgyAdapter = class extends BaseHarnessAdapter {
             workspaceDirs: dirs,
             // A continuation an earlier Stop hook started: `continuationActive` when sent, else `executionNum > 0`.
             alreadyContinuing: typeof input.continuationActive === "boolean" ? input.continuationActive : typeof input.executionNum === "number" && input.executionNum > 0,
-            // The agent ended its turn itself (no further tool call), not on an error or a cut-off.
-            handover: !terminationReason || terminationReason === "NO_TOOL_CALL",
+            // The agent ended its turn itself (no further tool call), not on an error, cut-off, or active subagent/task
+            // (`IsDaemon: true` keeps `fullyIdle: true`, so `fullyIdle: false` means non-daemon work is still running).
+            handover: (!terminationReason || terminationReason === "NO_TOOL_CALL") && input.fullyIdle !== false,
             // false: background commands or async tasks are still running.
             idle: typeof input.fullyIdle === "boolean" ? input.fullyIdle : void 0,
-            stopTurnKey: scope.sessionKey ? lastUserInput : void 0
+            stopTurnKey: scope.sessionKey && lastUserInput ? lastUserInput : void 0
           },
           this.context
         );
@@ -14593,9 +14624,6 @@ function claudeContext(opts = {}) {
     searchNamesOnly: true,
     budget: CLAUDE_BUDGET
   };
-}
-function shellGlobstar(shell) {
-  return /(^|[\\/])zsh(\.exe)?$/i.test(shell ?? "");
 }
 function statIs(abs, kind) {
   try {

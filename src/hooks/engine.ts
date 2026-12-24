@@ -15,6 +15,7 @@ import {
   flush,
   renderBriefing,
   settle,
+  supersededBy,
   unseen,
   type BriefingMode,
   type BriefingRenderOptions,
@@ -229,7 +230,7 @@ class NoteSource implements BriefingSource {
       const fresh = all.filter((n) => !told.has(n.mark))
       all.forEach((n) => told.add(n.mark))
       if (fresh.length === 0) continue
-      // CHOCHIN briefed-in-proportion-within-a-budget: the count keeps a short list from reading as all that applies.
+      // CHOCHIN briefed-in-proportion-across-harnesses: the count keeps a short list from reading as all that applies.
       const earlier = all.length - fresh.length
       const more = earlier > 0 ? ` (+${earlier} named earlier)` : ""
       lines.push(`Writing ${rel}: records in force: ${fresh.map((n) => n.name).join(", ")}${more}.`)
@@ -512,7 +513,7 @@ export class HookEngine {
     const renderPause = (xs: readonly PendingItem[]): string | null =>
       renderBriefing(xs, editSources, ctx, { mode: "edit", rel, shown: told })
     const queue = unseen(
-      state.pending.filter((p) => !p.keys.some((k) => keys.has(k))),
+      state.pending.filter((p) => !supersededBy(p, keys)),
       new Set(state.shown),
     )
     const first = fitItems(items.slice(0, 1), editSources, renderPause, budget.total, budget.total)
@@ -528,7 +529,7 @@ export class HookEngine {
     for (const item of queued.items) item.marks?.forEach((k) => told.add(k))
     const paused = fitItems(items, editSources, renderPause, budget.remaining, budget.total)
     if (paused.items.length === 0 || paused.text === null) return null
-    state.pending = state.pending.filter((p) => !p.keys.some((k) => keys.has(k)))
+    state.pending = state.pending.filter((p) => !supersededBy(p, keys))
     settle(state, [...queued.items, ...paused.items], paused.rest)
     return [queued.text, paused.text].filter(Boolean).join("\n")
   }
@@ -961,7 +962,7 @@ export class HookEngine {
     }
     const folded = massChange(byRoot, ctx)
     if (folded) {
-      // CHOCHIN briefed-in-proportion-within-a-budget: a mass change briefs no record and is not noted as the session's.
+      // CHOCHIN briefed-in-proportion-across-harnesses: a mass change briefs no record and is not noted as the session's.
       return this.store.update(scope.agentKey, (state): PostShellResult => {
         dropSnapshot(state)
         if (ctx.delivery !== "inline") {
@@ -996,7 +997,7 @@ export class HookEngine {
         const changes = surviving.map((item) => shellChange(item, label, { blocking }))
         const keys = new Set(changes.flatMap((i) => i.keys))
         // Told as a change, not as a read: queued copies of these records give way.
-        state.pending = state.pending.filter((p) => !p.keys.some((k) => keys.has(k)))
+        state.pending = state.pending.filter((p) => !supersededBy(p, keys))
         if (ctx.delivery !== "inline") {
           // The message is marked shown at flush, when agy's next turn renders it; the held write keys now, as the
           // message that names their records is queued ahead of any later write.
@@ -1157,7 +1158,7 @@ export class HookEngine {
       if (surviving.length > 0) {
         const changes = surviving.map((item) => shellChange(item, label, { background }))
         const keys = new Set(changes.flatMap((i) => i.keys))
-        state.pending = state.pending.filter((p) => !p.keys.some((k) => keys.has(k)))
+        state.pending = state.pending.filter((p) => !supersededBy(p, keys))
         if (!budget) {
           // Marked shown when the queue renders; the held write keys now, as their message is queued first.
           markShown(state, reminder.held)
@@ -1228,7 +1229,7 @@ export class HookEngine {
       // CHOCHIN hooks-fail-open: the check lines wait for the next Stop; the shell-change messages are still queued.
     }
     if (lines.length === 0) {
-      // CHOCHIN briefed-in-proportion-within-a-budget: a forced turn only for shell changes would save nothing.
+      // CHOCHIN briefed-in-proportion-across-harnesses: a forced turn only for shell changes would save nothing.
       queueChanges()
       return pass
     }
