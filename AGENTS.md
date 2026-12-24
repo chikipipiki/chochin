@@ -34,4 +34,5 @@ Chochin is an open-source, cross-harness ADR (Architecture Decision Record) cont
   - **Hooks fail open:** Hook errors and repos without `.chochin.yaml` at their git root let tool calls proceed (empty stdout on Claude Code; valid no-op JSON on `agy`, e.g. `{"decision":"allow"}` / `{}`).
   - **Multi-repo sessions:** Resolve each path's repo via `locate` (never session `cwd`), and key per-agent state by repo.
   - **Cross-platform (Linux/macOS/Windows):** Compare paths with `path.relative`, resolve real paths with `realpathSync.native`, normalize repo-relative paths to `/`.
+- **Known limits:** Intentional trade-offs and harness constraints are documented in `docs/known-limits.md` — check there before treating them as bugs.
 - Keep this file concise; avoid monolithic rule bloat.

@@ -78,15 +78,17 @@ claude plugin install chochin@chochin
 
 ### Antigravity (`agy`)
 
-Install the native plugin package from GitHub, or from a local clone's plugin folder:
+Install the native plugin package directly from GitHub, or from a local clone's plugin folder:
 
 ```sh
+agy plugin install https://github.com/chikipipiki/chochin
+# or (explicit plugin subfolder)
 agy plugin install https://github.com/chikipipiki/chochin/tree/main/plugins/chochin
-# or
+# or (local clone)
 git clone https://github.com/chikipipiki/chochin && agy plugin install ./chochin/plugins/chochin
 ```
 
-Or register `plugins/chochin` per workspace via `.agents/plugins.json`, as this repository does. On `agy` the skills are `/init` and `/maintain` (agy names plugin skills without the plugin prefix).
+Or register `plugins/chochin` per workspace via `.agents/plugins.json`, as this repository does. On `agy`, both `/chochin:init` / `/chochin:maintain` and `/init` / `/maintain` invoke the plugin skills.
 
 ### CLI & CI (Node 18+)
 
@@ -147,6 +149,7 @@ Run `npx chochin help` for the complete command reference.
 |---|---|
 | [docs/configuration.md](https://github.com/chikipipiki/chochin/blob/main/docs/configuration.md) | `.chochin.yaml` settings reference, plugin skills (`/chochin:init`, `/chochin:maintain`), and local development commands. |
 | [docs/architecture.md](https://github.com/chikipipiki/chochin/blob/main/docs/architecture.md) | Layered codebase map, module inventory, inline & deferred hook flows, session locking, and extension cookbook. |
+| [docs/known-limits.md](https://github.com/chikipipiki/chochin/blob/main/docs/known-limits.md) | Intentional trade-offs, briefing budget sizing (`9,000` chars vs harness caps), and Claude Code / Antigravity limits. |
 | [docs/chochin/adr/](https://github.com/chikipipiki/chochin/tree/main/docs/chochin/adr) | Chochin's own Architecture Decision Records (governed by [docs/chochin/tags.yaml](https://github.com/chikipipiki/chochin/blob/main/docs/chochin/tags.yaml)). |
 | [plugins/chochin/](https://github.com/chikipipiki/chochin/tree/main/plugins/chochin) | Single zero-install plugin package (Claude Code + Antigravity manifests, `hooks.json`, skills, and `lib/chochin.mjs`). |
 
