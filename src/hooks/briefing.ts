@@ -48,6 +48,11 @@ export interface HarnessContext {
 export interface SessionScope {
   readonly agentKey: string | null
   readonly sessionKey: string | null
+  /**
+   * When set and distinct from `sessionKey`, files written by this subagent also propagate to `parentSessionKey` for
+   * the parent session's `Stop` check while this subagent's own `Stop` checks only its own `sessionKey`.
+   */
+  readonly parentSessionKey?: string | null
 }
 
 export interface BriefingInput {

@@ -43,6 +43,7 @@ At each `Stop`, the hook first compares the shell commands no post hook compared
 - Unborn-`HEAD` repos fall back to treating all working-tree files as changed so initial-commit sessions still get comment checks.
 - The `Stop` output keeps within the hook budget: the lint lines first (whole), then the long-comment lines while they fit (those that don't fit are not flagged and wait for the next `Stop`), then the shell-change messages in what is left (the rest queued for the next tool call; on `agy`, its next `PreInvocation`).
 - A session with no recorded files in a dirty repo gets no comment check there; files written outside the hooks' view (another tool, a person) are only linted.
+- On `agy`, files written by a subagent propagate to the parent session via `rootConversationId` / `parentSessionKey` for the parent's `Stop` check while each subagent's own `Stop` checks only its own files.
 - Shell changes are attributed by change time (a listed file's mtime or ctime at or after the command started), so a file another agent changes during the same shell call, or a `git pull` rewrites, counts as this session's, and a deleted file is not counted; for a background command the window is the whole time it ran. The message therefore says the files changed while the command ran, not that the agent changed them, and tells an agent whose command did not change a file to say so in one line and carry on. A comparison that finds more files than `briefing.mass-change` adds none of them to the session's own, so the comment check skips them; lint still runs.
 
 ## Reuse

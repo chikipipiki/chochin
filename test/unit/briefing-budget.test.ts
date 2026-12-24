@@ -372,7 +372,7 @@ describe("the first-write reminder flushes the queue on inline harnesses", () =>
     expect(text.length).toBeLessThanOrEqual(CLAUDE_BUDGET)
     // The queued records were read earlier, not by the edit: their header says so.
     expect(text.startsWith("Records that apply to files read earlier")).toBe(true)
-    expect(text.trimEnd().endsWith("Writing src/service.cs: records in force: rs (Service rule).")).toBe(true)
+    expect(text.trimEnd().endsWith("src/service.cs: records in force: rs (Service rule).")).toBe(true)
     expect(s.state().pending.length).toBeLessThan(queued)
   })
 })

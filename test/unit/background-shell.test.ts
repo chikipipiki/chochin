@@ -312,6 +312,57 @@ describe("background shell commands are checked at Stop (G3)", () => {
     engine.onStop({ scope: { agentKey: "s1", sessionKey: "s1" }, workspaceDirs: [r.root] }, ctx)
     expect(Object.keys(s.state().background ?? {})).toEqual(["bg1"])
   })
+
+  it("drops an expired background task absent from running without comparing or noting its files", () => {
+    const r = repo().write("docs/chochin/adr/a.md", record()).commit()
+    const s = new Session(r)
+    s.background("watch", "tu-1", "bg-expired")
+    r.write("src/expired.ts", "x\n")
+    const store = new FileSessionStore(s.dir)
+    store.update("s1", (state) => {
+      if (state.background?.["bg-expired"]) state.background["bg-expired"].at -= 25 * 60 * 60 * 1000
+    })
+    expect(s.stop([])).toEqual({})
+    expect(s.state().background).toBeUndefined()
+    expect(s.state().files?.[r.root]).toBeUndefined()
+    expect(s.state().pending).toEqual([])
+  })
+
+  it("clears lastStopBlock when a background task writes a non-mass-change file, and keeps it on zero files or mass change", () => {
+    const r = repo().write("docs/chochin/adr/a.md", record({ scope: ["nowhere/**"] }))
+    const s = new Session(r)
+    const store = new FileSessionStore(s.dir)
+    const keyedStop = (): Out => {
+      const raw = new ClaudeAdapter({ stateDir: s.dir, platform: "linux" }).handle("stop", {
+        session_id: "s1",
+        cwd: r.root,
+        prompt_id: "p1",
+        background_tasks: [],
+      })
+      return raw ? (JSON.parse(raw) as Out) : {}
+    }
+    // First keyed Stop blocks on broken ADR scope and sets lastStopBlock.
+    expect(keyedStop().decision).toBe("block")
+    const sig = store.read("s1").lastStopBlock
+    expect(sig).toBeTruthy()
+
+    // Background task with zero changed files keeps lastStopBlock.
+    s.background("noop", "tu-1", "bg-zero")
+    expect(keyedStop()).toEqual({})
+    expect(store.read("s1").lastStopBlock).toBe(sig)
+
+    // Background task with a mass change (> default 30 files) keeps lastStopBlock.
+    s.background("bulk", "tu-2", "bg-mass")
+    for (let i = 0; i < 35; i++) r.write(`src/m${i}.ts`, "x\n")
+    expect(keyedStop()).toEqual({})
+    expect(store.read("s1").lastStopBlock).toBe(sig)
+
+    // Background task with a single changed file clears lastStopBlock so Stop re-checks on the same turn key.
+    s.background("gen", "tu-3", "bg-one")
+    pastClockSlack()
+    r.write("src/one.ts", "x\n")
+    expect(keyedStop().decision).toBe("block")
+  })
 })
 
 describe("runningTaskIds", () => {
