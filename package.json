@@ -1,6 +1,6 @@
 {
   "name": "chochin",
-  "version": "1.0.3",
+  "version": "1.0.4",
   "license": "Apache-2.0",
   "author": "chikipipiki",
   "description": "CLI & linter for Chochin — just-in-time, path-scoped ADR and rule briefings for your coding agent of choice.",
