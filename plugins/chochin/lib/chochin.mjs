@@ -10764,7 +10764,7 @@ function search(records, text, filter, vocab) {
   }
   const weights = terms.map((_, i) => {
     const df = hits.filter((h) => h.points[i] > 0).length;
-    return df === 0 ? 0 : Math.log(1 + searched.length / df);
+    return Math.log(1 + searched.length / (df || 1));
   });
   const ceiling = weights.reduce((sum, w) => sum + FULL_POINTS * w, 0);
   return hits.map(({ record, points, viaTags }) => {
@@ -13179,13 +13179,29 @@ function extractGlobs(dir, fm) {
   return [];
 }
 function ruleMatcher(dir, globs) {
-  const anyDepth = dir === CLAUDE_RULES_DIR ? globs.filter((g) => !g.includes("/")) : [];
-  const rest = globs.filter((g) => !anyDepth.includes(g));
-  const matchers = [
-    anyDepth.length > 0 ? (0, import_picomatch6.default)(anyDepth, { dot: true, basename: true }) : null,
-    rest.length > 0 ? (0, import_picomatch6.default)(rest, { dot: true }) : null
-  ].filter((m) => m !== null);
-  return (path) => matchers.some((m) => m(path));
+  const compiled = globs.flatMap((raw) => {
+    const negated = raw.startsWith("!") && !raw.startsWith("!(");
+    const pattern = negated ? raw.slice(1) : raw;
+    if (!pattern) return [];
+    const anchored = pattern.startsWith("/");
+    const winAbs = /^[A-Za-z]:\//.test(pattern);
+    const match = (0, import_picomatch6.default)(pattern, {
+      dot: true,
+      basename: dir === CLAUDE_RULES_DIR && !pattern.includes("/"),
+      nonegate: true
+    });
+    return [{ negated, anchored, winAbs, match }];
+  });
+  return (root, rel) => {
+    const rooted = `/${rel}`;
+    const posixAbs = toPosix(join16(root, rel));
+    let matched = false;
+    for (const rule of compiled) {
+      const hit = rule.anchored ? rule.match(rooted) || rule.match(posixAbs) : rule.winAbs ? rule.match(posixAbs) : rule.match(rel);
+      if (hit) matched = !rule.negated;
+    }
+    return matched;
+  };
 }
 function walkMarkdownFiles(dir, prefix = "") {
   const out = [];
@@ -13254,19 +13270,13 @@ function isNativeRuleKey(key) {
 function ruleBriefKey(rule) {
   return seen(rule.root, `rulebrief:${rule.bodyHash}`);
 }
-function matchesRel(rule, root, rel) {
-  if (rule.isMatch(rel)) return true;
-  if (rule.isMatch(`/${rel}`)) return true;
-  const posixAbs = toPosix(join16(root, rel));
-  return rule.isMatch(posixAbs);
-}
 function matchScopedRules(root, rels, opts = {}) {
   if (rels.length === 0) return { items: [], silentShownKeys: [] };
   const seenSet = new Set(opts.shown ?? []);
   const nativeDirs = new Set(opts.nativeRuleDirs ?? []);
   const nativeFor = opts.nativeFor ?? rels;
-  const matching = loadScopedRules(root).filter((rule) => rels.some((rel) => matchesRel(rule, root, rel)));
-  const native = (rule) => nativeDirs.has(rule.dir) && nativeFor.some((rel) => matchesRel(rule, root, rel));
+  const matching = loadScopedRules(root).filter((rule) => rels.some((rel) => rule.isMatch(root, rel)));
+  const native = (rule) => nativeDirs.has(rule.dir) && nativeFor.some((rel) => rule.isMatch(root, rel));
   const silentShownKeys = [];
   for (const rule of matching) {
     if (!native(rule)) continue;

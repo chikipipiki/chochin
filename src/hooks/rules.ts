@@ -21,7 +21,7 @@ interface ScopedRule {
   /** A one-line name for the compact briefing: its first heading or its `description` ("" without either). */
   title: string
   bodyHash: string
-  isMatch: (path: string) => boolean
+  isMatch: (root: string, rel: string) => boolean
 }
 
 const TITLE_MAX = 120
@@ -96,18 +96,39 @@ function extractGlobs(dir: string, fm: Record<string, unknown>): string[] {
 }
 
 /**
- * A rule's matcher. `.claude/rules` globs read as gitignore's: a pattern with no `/` matches a file's name at any depth
- * (`*.md`), and a leading `/` anchors one to the base (matched against `/<rel>`). picomatch's `basename` applies to
- * every pattern given, so only the slash-free ones get it.
+ * A rule's matcher with ordered negation (`!pattern`, excluding negated extglobs `!(...)`), where the last matching
+ * rule wins. `.claude/rules` globs read as gitignore's: a pattern with no `/` matches a file's name at any depth
+ * (`*.md`), and a leading `/` anchors one to the base (matched against `/<rel>` or the POSIX absolute path). Relative
+ * patterns match only `rel` so ancestor directories of `root` cannot match or exclude files in the repo.
  */
-function ruleMatcher(dir: string, globs: readonly string[]): (path: string) => boolean {
-  const anyDepth = dir === CLAUDE_RULES_DIR ? globs.filter((g) => !g.includes("/")) : []
-  const rest = globs.filter((g) => !anyDepth.includes(g))
-  const matchers = [
-    anyDepth.length > 0 ? picomatch(anyDepth, { dot: true, basename: true }) : null,
-    rest.length > 0 ? picomatch(rest, { dot: true }) : null,
-  ].filter((m): m is (path: string) => boolean => m !== null)
-  return (path) => matchers.some((m) => m(path))
+function ruleMatcher(dir: string, globs: readonly string[]): (root: string, rel: string) => boolean {
+  const compiled = globs.flatMap((raw) => {
+    const negated = raw.startsWith("!") && !raw.startsWith("!(")
+    const pattern = negated ? raw.slice(1) : raw
+    if (!pattern) return []
+    const anchored = pattern.startsWith("/")
+    const winAbs = /^[A-Za-z]:\//.test(pattern)
+    const match = picomatch(pattern, {
+      dot: true,
+      basename: dir === CLAUDE_RULES_DIR && !pattern.includes("/"),
+      nonegate: true,
+    })
+    return [{ negated, anchored, winAbs, match }]
+  })
+  return (root, rel) => {
+    const rooted = `/${rel}`
+    const posixAbs = toPosix(join(root, rel))
+    let matched = false
+    for (const rule of compiled) {
+      const hit = rule.anchored
+        ? rule.match(rooted) || rule.match(posixAbs)
+        : rule.winAbs
+          ? rule.match(posixAbs)
+          : rule.match(rel)
+      if (hit) matched = !rule.negated
+    }
+    return matched
+  }
 }
 
 function walkMarkdownFiles(dir: string, prefix = ""): string[] {
@@ -200,13 +221,6 @@ function ruleBriefKey(rule: ScopedRule): string {
   return seen(rule.root, `rulebrief:${rule.bodyHash}`)
 }
 
-function matchesRel(rule: ScopedRule, root: string, rel: string): boolean {
-  if (rule.isMatch(rel)) return true
-  if (rule.isMatch(`/${rel}`)) return true
-  const posixAbs = toPosix(join(root, rel))
-  return rule.isMatch(posixAbs)
-}
-
 /**
  * Two-pass scoped rule matcher:
  * - Pass 1 (`nativeRuleDirs`, for the `nativeFor` files): collects the native keys of rules the harness loaded itself.
@@ -221,9 +235,9 @@ export function matchScopedRules(
   const seenSet = new Set(opts.shown ?? [])
   const nativeDirs = new Set(opts.nativeRuleDirs ?? [])
   const nativeFor = opts.nativeFor ?? rels
-  const matching = loadScopedRules(root).filter((rule) => rels.some((rel) => matchesRel(rule, root, rel)))
+  const matching = loadScopedRules(root).filter((rule) => rels.some((rel) => rule.isMatch(root, rel)))
   const native = (rule: ScopedRule): boolean =>
-    nativeDirs.has(rule.dir) && nativeFor.some((rel) => matchesRel(rule, root, rel))
+    nativeDirs.has(rule.dir) && nativeFor.some((rel) => rule.isMatch(root, rel))
 
   const silentShownKeys: string[] = []
   for (const rule of matching) {
