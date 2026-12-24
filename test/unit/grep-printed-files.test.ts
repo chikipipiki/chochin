@@ -6,7 +6,7 @@ import { mkdtempSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { afterEach, describe, expect, it } from "vitest"
-import { AgyAdapter, agyShellOutput } from "../../src/hooks/adapters/agy.ts"
+import { AgyAdapter, agyShellFailed, agyShellOutput } from "../../src/hooks/adapters/agy.ts"
 import { ClaudeAdapter, failedShellOutput } from "../../src/hooks/adapters/claude.ts"
 import { onlyShellErrors, parseShellCommand } from "../../src/hooks/shell.ts"
 import { BUNDLE_PATH, makeRepo, pastClockSlack, record, type RepoFixture } from "../fixture.ts"
@@ -291,12 +291,38 @@ describe("agy: run_command's `result` is the command's output", () => {
   it.each([
     ["Command exited with code 0.\n\nCommand output:\nsrc/a.ts:1:x\n", "src/a.ts:1:x\n"],
     ["Command exited with code 0.\nCommand output:\r\nx\n", "x\n"],
+    ["Duration: 1.2s\nCommand exited with code 0.\n\nCommand output:\nsrc/a.ts:1:x\n", "src/a.ts:1:x\n"],
+    ["Duration: 1.2s\n\nCommand exited with code 0.\n\nCommand output:\nsrc/a.ts:1:x\n", "src/a.ts:1:x\n"],
+    [
+      "The tool's output was truncated due to length.\n\nHere is a preview of the output:\nCommand exited with code 0.\nCommand output:\nsrc/a.ts:1:x\n",
+      "src/a.ts:1:x\n",
+    ],
+    [
+      "The tool's output was truncated due to length.\n\nHere is a preview of the output:\n\nDuration: 3s\n\nCommand exited with code 1.\nCommand output:\nsrc/a.ts:1:x\n",
+      "src/a.ts:1:x\n",
+    ],
     ["Command exited with code 1.", ""],
     ["Command exited with code 1.\n", ""],
     ["", ""],
     ["src/a.ts:1:x\n", "src/a.ts:1:x\n"],
+    ["echo\nCommand exited with code 1.\n", "echo\nCommand exited with code 1.\n"],
   ])("%j gives %j", (result, out) => {
     expect(agyShellOutput({ result, error: "" })).toBe(out)
+  })
+
+  it("agyShellFailed strips Duration: and truncation wrappers, and ignores EXIT_HEADER inside stdout", () => {
+    expect(agyShellFailed({ result: "Duration: 1.2s\nCommand exited with code 1.\n" })).toBe(true)
+    expect(agyShellFailed({ result: "Duration: 1.2s\nCommand exited with code 0.\n" })).toBe(false)
+    expect(
+      agyShellFailed({
+        result:
+          "The tool's output was truncated due to length.\n\nHere is a preview of the output:\nCommand exited with code 2.\nCommand output:\nx\n",
+      }),
+    ).toBe(true)
+    expect(agyShellFailed({ result: "log line\nCommand exited with code 1.\n" })).toBe(false)
+    expect(agyShellFailed({ result: "Command exited with code 0.\nCommand output:\nCommand exited with code 1.\n" })).toBe(
+      false,
+    )
   })
 
   it("no result: unknown, unless the call failed (then nothing printed)", () => {

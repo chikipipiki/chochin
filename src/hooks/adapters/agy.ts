@@ -5,7 +5,7 @@ import { bundlePath } from "../../core/runtime.ts"
 import type { HarnessContext, HookEvent, SessionScope } from "../briefing.ts"
 import { createDefaultHookEngine, type HookEngine } from "../engine.ts"
 import { FileSessionStore, type ISessionStore } from "../state.ts"
-import { BaseHarnessAdapter, quotePath } from "./base.ts"
+import { BaseHarnessAdapter, quotePath, shellGlobstar } from "./base.ts"
 
 export { quotePath }
 
@@ -55,6 +55,7 @@ export interface AgyAdapterOptions {
   stateDir?: string
   bundle?: string
   platform?: string
+  env?: NodeJS.ProcessEnv
 }
 
 export function agyContext(opts: { bundle?: string; platform?: string } = {}): HarnessContext {
@@ -67,8 +68,8 @@ export function agyContext(opts: { bundle?: string; platform?: string } = {}): H
     delivery: "deferred",
     nativeRuleDirs: [],
     nativeRulesOnShellView: false,
-    // Whether agy shows the agent a pre-edit deny's reason is unverified: a search keeps its full summaries here.
-    searchNamesOnly: false,
+    // Live probe verified agy shows PreToolUse deny reasons to the agent.
+    searchNamesOnly: true,
     budget: AGY_BUDGET,
   }
 }
@@ -118,8 +119,19 @@ function firstString(...values: unknown[]): string | null {
   return null
 }
 
+const TRUNCATION_BANNER = /^The tool's output was truncated[^\n]*\r?\n\r?\nHere is a preview[^\n]*:(?:[^\S\n]*\r?\n)+/
+const DURATION_HEADER = /^Duration:[^\n]*(?:[^\S\n]*\r?\n)+/
 const EXIT_HEADER = /^Command exited with code (-?\d+)\.[^\S\n]*(?:\r?\n|$)/
 const OUTPUT_HEADER = /^\s*Command output:[^\S\n]*(?:\r?\n|$)/
+
+function stripAgyShellPrefix(result: string): string {
+  let text = result
+  const truncated = TRUNCATION_BANNER.exec(text)
+  if (truncated) text = text.slice(truncated[0].length)
+  const duration = DURATION_HEADER.exec(text)
+  if (duration) text = text.slice(duration[0].length)
+  return text
+}
 
 /**
  * What a `run_command` printed, from its PostToolUse `result`: the part after agy's `Command exited with code N.` and
@@ -129,9 +141,10 @@ const OUTPUT_HEADER = /^\s*Command output:[^\S\n]*(?:\r?\n|$)/
 export function agyShellOutput(input: Pick<AgyHookInput, "result" | "error">): string | undefined {
   const { result } = input
   if (typeof result !== "string") return firstString(input.error) ? "" : undefined
-  const exit = EXIT_HEADER.exec(result)
+  const stripped = stripAgyShellPrefix(result)
+  const exit = EXIT_HEADER.exec(stripped)
   if (!exit) return result
-  const rest = result.slice(exit[0].length)
+  const rest = stripped.slice(exit[0].length)
   const output = OUTPUT_HEADER.exec(rest)
   return output ? rest.slice(output[0].length) : ""
 }
@@ -140,7 +153,7 @@ export function agyShellOutput(input: Pick<AgyHookInput, "result" | "error">): s
 export function agyShellFailed(input: Pick<AgyHookInput, "result" | "error">): boolean {
   if (firstString(input.error)) return true
   if (typeof input.result !== "string") return false
-  const exit = EXIT_HEADER.exec(input.result)
+  const exit = EXIT_HEADER.exec(stripAgyShellPrefix(input.result))
   return exit !== null && Number(exit[1]) !== 0
 }
 
@@ -158,9 +171,11 @@ function shellCwd(args: Record<string, unknown>, cwd: string | undefined): strin
 export class AgyAdapter extends BaseHarnessAdapter<AgyHookInput> {
   readonly name = "agy" as const
   readonly context: HarnessContext
+  private readonly env: NodeJS.ProcessEnv
 
   constructor(opts: AgyAdapterOptions = {}) {
     super(opts.engine ?? createDefaultHookEngine(opts.store ?? new FileSessionStore(opts.stateDir)))
+    this.env = opts.env ?? process.env
     this.context = agyContext(opts)
   }
 
@@ -214,8 +229,10 @@ export class AgyAdapter extends BaseHarnessAdapter<AgyHookInput> {
         const name = firstString(input.toolCall?.name) ?? ""
         const args = parseToolArgs(input.toolCall)
         if (READ_TOOLS.has(name)) {
-          const file = firstString(args.Path, args.AbsolutePath, args.file_path)
-          if (file) this.engine.onPostRead({ scope, files: [file], cwd }, this.context)
+          if (!firstString(input.error)) {
+            const file = firstString(args.Path, args.AbsolutePath, args.file_path)
+            if (file) this.engine.onPostRead({ scope, files: [file], cwd }, this.context)
+          }
         } else if (SHELL_TOOLS.has(name)) {
           const command = firstString(args.CommandLine, args.command)
           if (command) {
@@ -227,8 +244,7 @@ export class AgyAdapter extends BaseHarnessAdapter<AgyHookInput> {
                 command,
                 output: agyShellOutput(input),
                 failed: agyShellFailed(input),
-                // How run_command's shell expands `**/` is not known: as `*`.
-                globstar: false,
+                globstar: shellGlobstar(this.env.SHELL),
                 cwd: shellCwd(args, cwd),
               },
               this.context,
@@ -253,11 +269,12 @@ export class AgyAdapter extends BaseHarnessAdapter<AgyHookInput> {
               typeof input.continuationActive === "boolean"
                 ? input.continuationActive
                 : typeof input.executionNum === "number" && input.executionNum > 0,
-            // The agent ended its turn itself (no further tool call), not on an error or a cut-off.
-            handover: !terminationReason || terminationReason === "NO_TOOL_CALL",
+            // The agent ended its turn itself (no further tool call), not on an error, cut-off, or active subagent/task
+            // (`IsDaemon: true` keeps `fullyIdle: true`, so `fullyIdle: false` means non-daemon work is still running).
+            handover: (!terminationReason || terminationReason === "NO_TOOL_CALL") && input.fullyIdle !== false,
             // false: background commands or async tasks are still running.
             idle: typeof input.fullyIdle === "boolean" ? input.fullyIdle : undefined,
-            stopTurnKey: scope.sessionKey ? lastUserInput : undefined,
+            stopTurnKey: scope.sessionKey && lastUserInput ? lastUserInput : undefined,
           },
           this.context,
         )

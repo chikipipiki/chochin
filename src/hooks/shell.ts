@@ -729,7 +729,7 @@ function dirsBelow(dir: string): string[] {
     }
     for (const entry of entries.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0))) {
       if (out.length >= MAX_GLOBSTAR_DIRS) break
-      if (!entry.isDirectory() || entry.name.startsWith(".")) continue
+      if (!entry.isDirectory() || entry.name.startsWith(".") || entry.name === "node_modules") continue
       out.push(join(out[k], entry.name))
     }
   }
@@ -870,7 +870,7 @@ export function parseShellCommand(
   const shownOtherwise = new Set<string>()
   const viewedWhole = new Set<string>()
   const slugsByRoot = new Map<string, Set<string>>()
-  // CHOCHIN briefed-in-proportion-within-a-budget: output that is only shell errors (an unmatched zsh glob aborts that
+  // CHOCHIN briefed-in-proportion-across-harnesses: output that is only shell errors (an unmatched zsh glob aborts that
   // command) is nothing printed, so the command read nothing and showed nothing whole.
   if (opts.stdout !== undefined && onlyShellErrors(opts.stdout)) {
     return { files, wholeFiles, searchFiles: searched, viewedWhole, knownSlugsByRoot: new Map() }
@@ -1006,7 +1006,7 @@ export function parseShellCommand(
 
     const out = opts.stdout
     if (kind === "lines" && out !== undefined) {
-      // CHOCHIN briefed-in-proportion-within-a-budget: a search reads the files its known output names, not its arguments.
+      // CHOCHIN briefed-in-proportion-across-harnesses: a search reads the files its known output names, not its arguments.
       // An error alone (`grep: x.ts: No such file or directory`) prints none of the file.
       const printed = printedOutput(out)
       const pathless =
@@ -1024,7 +1024,7 @@ export function parseShellCommand(
       }
       continue
     }
-    // CHOCHIN briefed-in-proportion-within-a-budget: Claude Code loads a rule only for a one-file view with no pipe or
+    // CHOCHIN briefed-in-proportion-across-harnesses: Claude Code loads a rule only for a one-file view with no pipe or
     // redirect (and `sed -n` only with a line range); only output redirects are checked, any other view gets the pointer.
     const viewed =
       operands.length === 1 &&

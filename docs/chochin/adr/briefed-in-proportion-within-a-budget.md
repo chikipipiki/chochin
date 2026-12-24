@@ -1,5 +1,5 @@
 ---
-status: accepted
+status: superseded
 date: 2026-12-21
 tags: [hooks]
 scope:
@@ -13,7 +13,7 @@ exemplars:
   - {path: src/hooks/briefing.ts, symbol: fitItems}
   - {path: src/hooks/snapshot.ts, symbol: changedSince}
 supersedes: [briefed-just-in-time-within-a-budget]
-superseded-by: null
+superseded-by: briefed-in-proportion-across-harnesses
 ---
 
 # Hooks brief each agent once, in proportion to what it saw, on what it reads, writes or changes by shell, within one budget per hook output

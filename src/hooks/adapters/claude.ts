@@ -8,7 +8,9 @@ import { createDefaultHookEngine, type HookEngine } from "../engine.ts"
 import { contentLineFiles } from "../grep.ts"
 import { CLAUDE_RULES_DIR } from "../rules.ts"
 import { FileSessionStore, type ISessionStore } from "../state.ts"
-import { BaseHarnessAdapter, quotePath } from "./base.ts"
+import { BaseHarnessAdapter, quotePath, shellGlobstar } from "./base.ts"
+
+export { shellGlobstar }
 
 /**
  * Most characters one hook output carries: below Claude Code's 10,000-char cap on hook context, past which the agent
@@ -98,11 +100,6 @@ export function claudeContext(opts: { platform?: string; env?: NodeJS.ProcessEnv
     searchNamesOnly: true,
     budget: CLAUDE_BUDGET,
   }
-}
-
-/** Whether the agent's shell (the hooks inherit Claude Code's environment) is zsh, where `**\/` spans directories. */
-export function shellGlobstar(shell: string | undefined): boolean {
-  return /(^|[\\/])zsh(\.exe)?$/i.test(shell ?? "")
 }
 
 /** The Grep tool input fields that decide whether, and where, it read. */

@@ -8,6 +8,11 @@ export function quotePath(path: string, platform: string = process.platform): st
   return `'${path.replaceAll("'", "'\\''")}'`
 }
 
+/** Whether the agent's shell (the hooks inherit its environment) is zsh, where `**\/` spans directories. */
+export function shellGlobstar(shell: string | undefined): boolean {
+  return /(^|[\\/])zsh(\.exe)?$/i.test(shell ?? "")
+}
+
 export interface HookRunner {
   /** The harness's name as the CLI's `--harness` takes it (a key of the adapter registry). */
   readonly name: string

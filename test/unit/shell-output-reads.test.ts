@@ -296,8 +296,10 @@ describe("expansion and output parsing", () => {
   it("`**/` spans zero or more directories with globstar (zsh), and is `*` without it (bash)", () => {
     mkdirSync(join(dir, "src/sub/deep"), { recursive: true })
     mkdirSync(join(dir, "src/.git/x"), { recursive: true })
+    mkdirSync(join(dir, "src/node_modules/pkg"), { recursive: true })
     writeFileSync(join(dir, "src/sub/deep/e.ts"), "x\n")
     writeFileSync(join(dir, "src/.git/x/f.ts"), "x\n")
+    writeFileSync(join(dir, "src/node_modules/pkg/g.ts"), "x\n")
     expect(rel(expandGlob("src/**/*.ts", dir, { globstar: true }))).toEqual([
       "src/a.ts",
       "src/b.ts",
@@ -315,6 +317,25 @@ describe("expansion and output parsing", () => {
     expect(shellGlobstar("/bin/bash")).toBe(false)
     expect(shellGlobstar("")).toBe(false)
     expect(shellGlobstar(undefined)).toBe(false)
+  })
+
+  it("AgyAdapter passes globstar from env.SHELL (zsh vs bash)", () => {
+    const r = repo()
+    r.write("src/top.ts", "x\n")
+    r.write("docs/chochin/adr/top.md", record({ title: "Top", scope: ["src/top.ts"] }))
+    const runWithShell = (shell: string): string => {
+      const stateDir = mkdtempSync(join(tmpdir(), "chochin-agy-shell-"))
+      cleanups.push(() => rmSync(stateDir, { recursive: true, force: true }))
+      const agy = new AgyAdapter({ stateDir, bundle: BUNDLE_PATH, env: { SHELL: shell } })
+      const base = { conversationId: "c-glob", workspacePaths: [r.root], cwd: r.root }
+      agy.handle("post-read", {
+        ...base,
+        toolCall: { id: "s1", name: "run_command", args: { CommandLine: "cat src/**/*.ts" } },
+      })
+      return agy.handle("pre-invocation", base)
+    }
+    expect(runWithShell("/bin/zsh")).toContain("top")
+    expect(runWithShell("/bin/bash")).toBe("{}")
   })
 
   it("takes git patch headers: prefixed, unprefixed, quoted; not deletions", () => {

@@ -117,7 +117,7 @@ function specificFirst(
   } catch {
     // Keep the default.
   }
-  // CHOCHIN briefed-in-proportion-within-a-budget: an undecided record is filtered too; the edit pause stays unfiltered.
+  // CHOCHIN briefed-in-proportion-across-harnesses: an undecided record is filtered too; the edit pause stays unfiltered.
   const broad = ordered.filter((a) => tier(a) >= 1 && breadth(a) > broadFiles)
   if (broad.length === 0) return ordered
 
@@ -176,7 +176,7 @@ export class AdrBriefingSource implements BriefingSource {
     for (const applicable of specificFirst(input.root, unseen, input.mode, input.adrFiles)) {
       const { record, reasons } = applicable
       const key = recordKey(input.root, record.slug)
-      // CHOCHIN briefed-in-proportion-within-a-budget: a search's lines say only that a word matched, so a record they
+      // CHOCHIN briefed-in-proportion-across-harnesses: a search's lines say only that a word matched, so a record they
       // alone drew by scope is named; a marker is specific and stays whole.
       if (
         searchOnly.size > 0 &&

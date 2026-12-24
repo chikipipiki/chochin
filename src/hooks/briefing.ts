@@ -119,6 +119,11 @@ export interface Fitted {
   readonly text: string | null
 }
 
+/** True when `item` shares a key with `keys` or names a record (`data.record`) that `keys` already covers in full. */
+export function supersededBy(item: PendingItem, keys: ReadonlySet<string>): boolean {
+  return item.keys.some((k) => keys.has(k)) || (typeof item.data.record === "string" && keys.has(item.data.record))
+}
+
 /**
  * Marks `silentShownKeys` in `state.shown` and appends unseen, non-duplicate `items` to `state.pending`.
  */
@@ -131,15 +136,29 @@ export function enqueue(
   for (const key of silentShownKeys) shown.add(key)
   state.shown = [...shown]
 
+  if (silentShownKeys.length > 0 && state.pending.some((p) => supersededBy(p, shown))) {
+    state.pending = state.pending.filter((p) => !supersededBy(p, shown))
+  }
+
   const queuedKeys = new Set<string>()
   for (const existing of state.pending) {
     for (const key of existing.keys) queuedKeys.add(key)
   }
 
+  const addedKeys = new Set<string>()
   for (const item of items) {
-    if (item.keys.some((k) => shown.has(k) || queuedKeys.has(k))) continue
+    if (supersededBy(item, shown) || supersededBy(item, queuedKeys)) continue
     state.pending.push(item)
-    for (const k of item.keys) queuedKeys.add(k)
+    for (const k of item.keys) {
+      queuedKeys.add(k)
+      addedKeys.add(k)
+    }
+  }
+  if (
+    addedKeys.size > 0 &&
+    state.pending.some((p) => typeof p.data.record === "string" && addedKeys.has(p.data.record))
+  ) {
+    state.pending = state.pending.filter((p) => !(typeof p.data.record === "string" && addedKeys.has(p.data.record)))
   }
 }
 
@@ -148,7 +167,7 @@ export function unseen(items: readonly PendingItem[], shown: ReadonlySet<string>
   const taken = new Set<string>()
   const out: PendingItem[] = []
   for (const item of items) {
-    if (item.keys.some((k) => shown.has(k) || taken.has(k))) continue
+    if (supersededBy(item, shown) || supersededBy(item, taken)) continue
     for (const k of item.keys) taken.add(k)
     out.push(item)
   }
@@ -224,8 +243,8 @@ export function settle(state: SessionState, rendered: readonly PendingItem[], re
     }
   }
   if (added) state.shown = [...shown]
-  if (state.pending.some((p) => p.keys.some((k) => shown.has(k)))) {
-    state.pending = state.pending.filter((p) => !p.keys.some((k) => shown.has(k)))
+  if (state.pending.some((p) => supersededBy(p, shown))) {
+    state.pending = state.pending.filter((p) => !supersededBy(p, shown))
   }
   enqueue(state, rest)
 }

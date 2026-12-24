@@ -8,7 +8,8 @@ import { AgyAdapter } from "../../src/hooks/adapters/agy.ts"
 import { ClaudeAdapter, claudeContext, type ClaudeHookInput } from "../../src/hooks/adapters/claude.ts"
 import { parseShellCommand } from "../../src/hooks/shell.ts"
 import { AdrBriefingSource, listedKey, recordKey } from "../../src/hooks/sources/adr.ts"
-import { BUNDLE_PATH, makeRepo, record, type RepoFixture } from "../fixture.ts"
+import { FileSessionStore } from "../../src/hooks/state.ts"
+import { BUNDLE_PATH, makeRepo, pastClockSlack, record, type RepoFixture } from "../fixture.ts"
 
 const cleanups: Array<() => void> = []
 afterEach(() => cleanups.splice(0).forEach((c) => c()))
@@ -131,7 +132,7 @@ describe("a record only a search's lines drew is named, not summarised (Claude C
     expect(s.edit("src/a.ts")).toContain(SUMMARY)
   })
 
-  it("agy keeps the full summary for a search: whether it shows the agent a pre-edit deny reason is unverified", () => {
+  it("agy names it only for a search, leaving the summary for the first edit deny reason", () => {
     const r = repo()
     const agy = new AgyAdapter({ stateDir: stateDir(), bundle: BUNDLE_PATH })
     const base = { conversationId: "c1", workspacePaths: [r.root], cwd: r.root }
@@ -141,8 +142,17 @@ describe("a record only a search's lines drew is named, not summarised (Claude C
       result: `Command exited with code 0.\nCommand output:\n${LINES}`,
     })
     const text = agy.handle("pre-invocation", base)
-    expect(text).toContain(SUMMARY)
-    expect(text).not.toContain("named only")
+    expect(text).toContain(NAMED)
+    expect(text).toContain("named only")
+    expect(text).not.toContain(SUMMARY)
+    const edit = JSON.parse(
+      agy.handle("pre-edit", {
+        ...base,
+        toolCall: { name: "edit_file", args: { Path: join(r.root, "src/a.ts") } },
+      }),
+    ) as { decision: string; reason?: string }
+    expect(edit.decision).toBe("deny")
+    expect(edit.reason).toContain(SUMMARY)
   })
 
   it("a queued name gives way to the summary told since", () => {
@@ -155,6 +165,90 @@ describe("a record only a search's lines drew is named, not summarised (Claude C
     }
     expect(source.render([listed], claudeContext())).toContain(NAMED)
     expect(source.render([listed], claudeContext(), { shown: new Set([recordKey(r.root, "a")]) })).toBeNull()
+  })
+
+  it("same-turn agy grep then edit_file on the same file emits only the edit-pause summary", () => {
+    const r = repo()
+    const store = new FileSessionStore(stateDir())
+    const agy = new AgyAdapter({ store, bundle: BUNDLE_PATH })
+    const base = { conversationId: "c-edit", workspacePaths: [r.root], cwd: r.root }
+    agy.handle("post-read", {
+      ...base,
+      toolCall: { id: "g1", name: "run_command", args: { CommandLine: "grep -rn const src/" } },
+      result: `Command exited with code 0.\nCommand output:\n${LINES}`,
+    })
+    const edit = JSON.parse(
+      agy.handle("pre-edit", {
+        ...base,
+        toolCall: { name: "edit_file", args: { Path: join(r.root, "src/a.ts") } },
+      }),
+    ) as { decision: string; reason?: string }
+    expect(edit.decision).toBe("deny")
+    expect(edit.reason).toContain(SUMMARY)
+    expect(edit.reason).not.toContain("named only")
+    expect(store.read("c-edit").pending).toEqual([])
+    expect(agy.handle("pre-invocation", base)).toBe("{}")
+  })
+
+  it("same-turn agy grep then shell write on the same file emits only the shell-change summary at PreInvocation", () => {
+    const r = repo()
+    const agy = new AgyAdapter({ stateDir: stateDir(), bundle: BUNDLE_PATH })
+    const base = { conversationId: "c-shell", workspacePaths: [r.root], cwd: r.root }
+    agy.handle("post-read", {
+      ...base,
+      toolCall: { id: "g1", name: "run_command", args: { CommandLine: "grep -rn const src/" } },
+      result: `Command exited with code 0.\nCommand output:\n${LINES}`,
+    })
+    const writeCall = { id: "w1", name: "run_command", args: { CommandLine: "echo '// changed' >> src/a.ts" } }
+    agy.handle("pre-shell", { ...base, toolCall: writeCall })
+    pastClockSlack()
+    r.write("src/a.ts", "export const a = 1\n// changed\n")
+    agy.handle("post-read", { ...base, toolCall: writeCall, result: "Command exited with code 0.\n" })
+    const text = agy.handle("pre-invocation", base)
+    expect(text).toContain(SUMMARY)
+    expect(text).toContain("changed while your shell command ran")
+    expect(text).not.toContain("named only")
+  })
+
+  it("same-command agy shell write + grep emits only the shell-change summary at PreInvocation", () => {
+    const r = repo()
+    const store = new FileSessionStore(stateDir())
+    const agy = new AgyAdapter({ store, bundle: BUNDLE_PATH })
+    const base = { conversationId: "c-write-grep", workspacePaths: [r.root], cwd: r.root }
+    const cmd = { id: "wg1", name: "run_command", args: { CommandLine: "echo '// changed' >> src/a.ts && grep -rn const src/" } }
+    agy.handle("pre-shell", { ...base, toolCall: cmd })
+    pastClockSlack()
+    r.write("src/a.ts", "export const a = 1\n// changed\n")
+    agy.handle("post-read", {
+      ...base,
+      toolCall: cmd,
+      result: `Command exited with code 0.\nCommand output:\n${LINES}`,
+    })
+    expect(store.read("c-write-grep").pending.every((p) => p.data.entry !== "listed")).toBe(true)
+    const text = agy.handle("pre-invocation", base)
+    expect(text).toContain(SUMMARY)
+    expect(text).toContain("changed while your shell command ran")
+    expect(text).not.toContain("named only")
+  })
+
+  it("same-turn agy grep then read_file drops the queued listed item in favor of the full summary", () => {
+    const r = repo()
+    const store = new FileSessionStore(stateDir())
+    const agy = new AgyAdapter({ store, bundle: BUNDLE_PATH })
+    const base = { conversationId: "c-grep-read", workspacePaths: [r.root], cwd: r.root }
+    agy.handle("post-read", {
+      ...base,
+      toolCall: { id: "g1", name: "run_command", args: { CommandLine: "grep -rn const src/" } },
+      result: `Command exited with code 0.\nCommand output:\n${LINES}`,
+    })
+    agy.handle("post-read", {
+      ...base,
+      toolCall: { id: "r1", name: "read_file", args: { Path: join(r.root, "src/a.ts") } },
+    })
+    expect(store.read("c-grep-read").pending.every((p) => p.data.entry !== "listed")).toBe(true)
+    const text = agy.handle("pre-invocation", base)
+    expect(text).toContain(SUMMARY)
+    expect(text).not.toContain("named only")
   })
 })
 
