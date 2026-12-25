@@ -112,6 +112,47 @@ branch stands in):
 - run: npx chochin lint --base origin/${{ github.base_ref || github.event.repository.default_branch }}
 ```
 
+### Try It in 30 Seconds (Throwaway Sandbox)
+
+See the one-time `PreToolUse` pause and `chochin lint` in action without designing a taxonomy or touching an existing repo (each accepted record needs `status`, `date`, `tags`, a matching `scope`, a `# Title`, and the five non-empty sections below):
+
+```sh
+mkdir -p /tmp/chochin-quickstart/src /tmp/chochin-quickstart/docs/chochin/adr && cd /tmp/chochin-quickstart
+git init -b main && printf 'export const ok = true;\n' > src/app.ts && git add src/app.ts
+
+npx chochin init
+npx chochin tags add core --covers "Core app behavior" --keywords app
+cat > docs/chochin/adr/no-global-state.md <<'EOF'
+---
+status: accepted
+date: 2026-12-24
+tags: [core]
+scope: ["src/**"]
+---
+# Avoid module-level mutable state
+
+## Context
+Shared globals cause order-dependent bugs across requests and tests.
+## Decision
+Pass dependencies explicitly instead of mutating module-level state.
+## Why
+Keeps handlers predictable, testable, and safe to run concurrently.
+## Consequences
+Constructors and handlers receive collaborators as parameters.
+## Reuse
+Inject shared clients from the entry point.
+EOF
+git add .chochin.yaml docs/chochin
+
+export CHOCHIN_STATE_DIR="$PWD/.chochin-state"
+PAYLOAD=$(printf '{"session_id":"qs","cwd":"%s","tool_name":"Edit","tool_input":{"file_path":"src/app.ts"}}' "$PWD")
+printf '%s' "$PAYLOAD" | npx chochin hook pre-edit --harness claude   # 1st cold edit → denies once with 1-line summary
+printf '%s' "$PAYLOAD" | npx chochin hook pre-edit --harness claude   # 2nd edit (same session) → empty stdout (allowed)
+npx chochin lint                                                      # → 1 record(s): 0 error(s), 0 warning(s)
+```
+
+For Antigravity (`agy`), pass `--harness agy` with `{"conversationId":"qs","cwd":"...","toolCall":{"name":"edit_file","args":{"Path":"src/app.ts"}}}` — the first cold edit returns `{"decision":"deny","reason":"..."}` and the retry returns `{"decision":"allow"}`. Clean up with `rm -rf /tmp/chochin-quickstart`.
+
 ## Quickstart
 
 1. **Initialize your repo:** run `/chochin:init` (`/init` on `agy`; via the installed plugin skill) or `npx chochin init`.
