@@ -31,8 +31,8 @@ export const CONFIG_TEMPLATE = `# chochin: architecture decision records kept in
 
 # How hooks brief agents on the records for what they read and edit.
 # briefing:
-#   broad-files: ${BRIEFING_DEFAULTS.broadFiles}             # a record whose scope matches more tracked files is told after a read
-#                                # only when the file mentions one of its tags' keywords
+#   broad-files: ${BRIEFING_DEFAULTS.broadFiles}              # a record whose scope matches more tracked files is broad
+#   broad-on-read: ${BRIEFING_DEFAULTS.broadOnRead}          # broad records after a read: all, keywords, or skip (edit pause still catches skipped ones)
 #   mass-change: ${BRIEFING_DEFAULTS.massChange}              # a shell call that changed more files is told in one line, no records
 `
 

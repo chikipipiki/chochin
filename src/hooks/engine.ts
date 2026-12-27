@@ -1429,7 +1429,7 @@ function renderShellChange(
     if (rendered) body.push(...rendered.split("\n").slice(1))
   }
   if (body.length === 0) return null
-  const fullRecord = `full record: read the file path shown or run \`${ctx.cliCmd} show <slug>\``
+  const fullRecord = `open \`<slug>.md\` or run \`${ctx.cliCmd} show <slug>\` only if you need the full record`
   const command = `your ${background ? "background " : ""}shell command`
   return [
     // A block says why it stops the agent: these records are new to it.

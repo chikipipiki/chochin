@@ -14,10 +14,11 @@ function tempDir(): string {
   return dir
 }
 
-function fixture(): RepoFixture {
+function fixture(broadOnRead?: "all" | "keywords" | "skip"): RepoFixture {
   const r = makeRepo()
   cleanups.push(r.cleanup)
-  r.write(".chochin.yaml", "comments:\n  rule: RULES.md\nbriefing:\n  broad-files: 2\n")
+  const modeLine = broadOnRead ? `  broad-on-read: ${broadOnRead}\n` : ""
+  r.write(".chochin.yaml", `comments:\n  rule: RULES.md\nbriefing:\n  broad-files: 2\n${modeLine}`)
     .write("src/ui/narrow.ts", "const x = 1\n")
     .write("src/ui/rows.ts", "// export the rows\n")
     .write("docs/chochin/adr/narrow.md", record({ title: "Narrow", date: "2026-01-01", scope: ["src/ui/narrow.ts"] }))
@@ -55,8 +56,22 @@ describe("post-read briefings (subprocess)", () => {
     expect(context(postBash(r, "cat src/ui/narrow.ts", state))).toContain("narrow  [accepted]  Narrow")
   })
 
-  it("briefs a broad record only when the read file mentions its concern", () => {
+  it("briefs a broad record on read by default (broad-on-read: all)", () => {
     const r = fixture()
+    const state = tempDir()
+    const out = context(postBash(r, "cat src/ui/rows.ts", state))
+    expect(out).toContain("broad  [accepted]  Broad")
+  })
+
+  it("skips a broad record on read when broad-on-read is skip even if the file mentions a tag keyword", () => {
+    const r = fixture("skip")
+    const state = tempDir()
+    const out = context(postBash(r, "cat src/ui/rows.ts", state))
+    expect(out).toBe("")
+  })
+
+  it("briefs a broad record on read when broad-on-read is keywords and the file mentions its concern", () => {
+    const r = fixture("keywords")
     const state = tempDir()
     const first = context(postBash(r, "cat src/ui/narrow.ts", state))
     expect(first).toContain("narrow  [accepted]")

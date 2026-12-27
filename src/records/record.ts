@@ -33,6 +33,9 @@ export function sectionContent(body: string): string {
 /** Longest summary line before it is cut at a word boundary with "…". */
 export const SUMMARY_MAX = 300
 
+/** Longest Decision/Context body included in hook briefings before cutting at a word boundary with "…". */
+export const BRIEFING_DECISION_MAX = 1200
+
 /**
  * Inline code spans as `[start, end)` ranges, CommonMark-style: a run of N backticks closes at the next run of
  * exactly N; a run with no closer is literal text.
@@ -51,6 +54,21 @@ function codeSpans(text: string): Array<[number, number]> {
   return spans
 }
 
+function truncateLine(line: string, max: number, spans: Array<[number, number]>): string {
+  if (line.length <= max) return line
+  const spanAt = (i: number): [number, number] | undefined => spans.find(([s, e]) => i >= s && i < e)
+  const limit = max - 2
+  let cut = line.lastIndexOf(" ", limit)
+  if (cut <= 0) cut = limit
+  let head = line.slice(0, cut).trimEnd()
+  const open = spanAt(cut - 1)
+  if (open && open[1] > cut) {
+    const ticks = /^`+/.exec(line.slice(open[0]))?.[0] ?? "`"
+    head += ticks
+  }
+  return `${head}…`
+}
+
 /**
  * The first sentence of flattened prose: ends at `.`, `!` or `?` followed by a space or the end, never inside
  * inline code; longer than {@link SUMMARY_MAX} chars, cut at the last word boundary that fits, with "…"
@@ -65,18 +83,15 @@ export function summaryLine(flat: string): string {
     line = flat.slice(0, m.index + 1)
     break
   }
-  if (line.length <= SUMMARY_MAX) return line
+  return truncateLine(line, SUMMARY_MAX, spans)
+}
 
-  const limit = SUMMARY_MAX - 2
-  let cut = line.lastIndexOf(" ", limit)
-  if (cut <= 0) cut = limit
-  let head = line.slice(0, cut).trimEnd()
-  const open = spanAt(cut - 1)
-  if (open && open[1] > cut) {
-    const ticks = /^`+/.exec(line.slice(open[0]))?.[0] ?? "`"
-    head += ticks
-  }
-  return `${head}…`
+/**
+ * Flattened `## Decision` (or `## Context` for undecided) prose for hook briefings: includes all sentences/paragraphs
+ * up to {@link BRIEFING_DECISION_MAX} chars, cut at the last word boundary with "…" when longer.
+ */
+export function decisionLine(flat: string): string {
+  return truncateLine(flat, BRIEFING_DECISION_MAX, codeSpans(flat))
 }
 
 export function isRecordStatus(value: unknown): value is RecordStatus {
@@ -187,6 +202,13 @@ export class AdrRecord {
     if (!s) return ""
     const paragraph = sectionContent(s.body).split(/\n\s*\n/)[0] ?? ""
     return summaryLine(paragraph.replace(/\s+/g, " ").trim())
+  }
+
+  /** Full `## Decision` (or `## Context` for an undecided record) flattened for hook briefings. */
+  get briefingSummary(): string {
+    const s = this.section(this.status === "undecided" ? "Context" : "Decision")
+    if (!s) return ""
+    return decisionLine(sectionContent(s.body).replace(/\s+/g, " ").trim())
   }
 
   get tags(): string[] {

@@ -38,12 +38,13 @@ describe("init", () => {
     expect(out).toContain("chochin lint passes.")
   })
 
-  it("lists every optional setting commented out, briefing.broad-files with its default", () => {
-    expect(CONFIG_TEMPLATE).toContain("\n# briefing:\n#   broad-files: 150 ")
+  it("lists every optional setting commented out, briefing defaults included", () => {
+    expect(CONFIG_TEMPLATE).toContain("\n# briefing:\n#   broad-files: 30 ")
+    expect(CONFIG_TEMPLATE).toContain("\n#   broad-on-read: all ")
     const root = gitRepo()
-    const block = CONFIG_TEMPLATE.split("\n").filter((l) => /^# (briefing:|  broad-files:)/.test(l))
+    const block = CONFIG_TEMPLATE.split("\n").filter((l) => /^# (briefing:|  broad-files:|  broad-on-read:)/.test(l))
     writeFileSync(join(root, ".chochin.yaml"), block.map((l) => l.slice(2)).join("\n"))
-    expect(readConfig(root)).toMatchObject({ config: { briefing: { broadFiles: 150 } }, errors: [] })
+    expect(readConfig(root)).toMatchObject({ config: { briefing: { broadFiles: 30, broadOnRead: "all" } }, errors: [] })
   })
 
   it("reports what lint finds, by folder, so fixtures can be skipped before an agent hits them", () => {

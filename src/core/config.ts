@@ -18,8 +18,11 @@ export interface CommentsConfig {
   exempt: string[]
 }
 
+export type BroadOnRead = "all" | "keywords" | "skip"
+
 export interface BriefingConfig {
   broadFiles: number
+  broadOnRead: BroadOnRead
   massChange: number
 }
 
@@ -53,7 +56,8 @@ export const COMMENT_DEFAULTS: CommentsConfig = {
 
 /** Default briefing settings; a repo's `briefing:` block overrides each field. */
 export const BRIEFING_DEFAULTS: BriefingConfig = {
-  broadFiles: 150,
+  broadFiles: 30,
+  broadOnRead: "all",
   massChange: 30,
 }
 
@@ -165,7 +169,8 @@ function readComments(value: unknown, errors: string[]): { comments: CommentsCon
   return { comments, ruleErrorIndex }
 }
 
-const BRIEFING_KEYS = ["broad-files", "mass-change"] as const
+const BRIEFING_KEYS = ["broad-files", "broad-on-read", "mass-change"] as const
+const BROAD_ON_READ_VALUES: readonly BroadOnRead[] = ["all", "keywords", "skip"]
 
 /** Parses the `briefing:` block with defaults filled in. */
 function readBriefing(value: unknown, errors: string[]): BriefingConfig {
@@ -179,6 +184,12 @@ function readBriefing(value: unknown, errors: string[]): BriefingConfig {
     if (key === "broad-files") {
       if (isInt(v, 0)) briefing.broadFiles = v
       else errors.push(`briefing.${key} must be a whole number of at least 0`)
+    } else if (key === "broad-on-read") {
+      if (typeof v === "string" && (BROAD_ON_READ_VALUES as readonly string[]).includes(v)) {
+        briefing.broadOnRead = v as BroadOnRead
+      } else {
+        errors.push(`briefing.${key} must be one of: ${BROAD_ON_READ_VALUES.join(", ")}`)
+      }
     } else if (key === "mass-change") {
       if (isInt(v, 1)) briefing.massChange = v
       else errors.push(`briefing.${key} must be a whole number of at least 1`)

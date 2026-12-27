@@ -161,10 +161,10 @@ describe("shell writes go through the edit check (H1, claude)", () => {
     const lines = (out.reason ?? "").split("\n")
     // It blocks because the agent has not seen these records: the lead says so.
     expect(lines[0]).toBe(
-      "Records you haven't seen yet apply to src/service.cs, which changed while your shell command ran (full record: read the file path shown or run `chochin show <slug>`):",
+      "Records you haven't seen yet apply to src/service.cs, which changed while your shell command ran (open `<slug>.md` or run `chochin show <slug>` only if you need the full record):",
     )
     expect(out.reason).toContain("a  [accepted]  Decision A")
-    expect(out.reason).toContain("docs/chochin/adr/a.md")
+    expect(out.reason).toContain("(scope src/**)")
     expect(out.reason).toContain("Follow the accepted records.")
     expect(out.reason).not.toContain("Edit paused once")
     expect(lines.at(-1)).toBe("If your command did not change a file (another session or tool in this worktree did), say so in one line and carry on; otherwise check your change against these records.")

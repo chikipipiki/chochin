@@ -84,7 +84,7 @@ describe("a record only a search's lines drew is named, not summarised (Claude C
     const s = new Session(repo())
     const out = s.bash('grep -rn "const" src/', LINES)
     expect(out.split("\n")).toEqual([
-      "Records that apply to the files your search printed lines of, named only (`chochin show <slug>` shows one; reading such a file whole tells it, and the first edit under it pauses with it):",
+      "Records that apply to the files your search printed lines of, named only (reading a file whole briefs it, and the first edit under it pauses with it; `chochin show <slug>` if needed):",
       NAMED,
     ])
     expect(s.bash('grep -rn "const" src/', LINES)).toBe("")
@@ -119,7 +119,7 @@ describe("a record only a search's lines drew is named, not summarised (Claude C
       .write("src/a.ts", "// ADR m: why\nexport const a = 1\n")
       .commit()
     const out = new Session(r).bash("grep -rn const src/", "src/a.ts:2:export const a = 1\n")
-    expect(out).toContain("m  [accepted]  Marked — Do the thing.  (docs/chochin/adr/m.md; marker src/a.ts:1)")
+    expect(out).toContain("m  [accepted]  Marked — Do the thing. Then more.  (marker src/a.ts:1)")
     expect(out).toContain(NAMED)
     expect(out).not.toContain(SUMMARY)
   })
