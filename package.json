@@ -43,7 +43,7 @@
   },
   "devDependencies": {
     "@types/node": "^26.6.11",
-    "esbuild": "^0.25.12",
+    "esbuild": "^0.28.2",
     "picomatch": "^4.0.7",
     "tsx": "^4.23.15",
     "typescript": "^7.0.2",
