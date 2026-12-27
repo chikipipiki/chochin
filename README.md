@@ -22,12 +22,19 @@ Most real repos end up with a `README`, `AGENTS.md` / `CLAUDE.md`, `.agents/rule
 
 **Chochin** keeps architectural decisions as small, structured Markdown records (`docs/chochin/adr/<slug>.md`) with path globs (`scope`) and optional in-code pointers (`// ADR <slug>: why`). Agent lifecycle hooks inject **only the decisions that apply to the files being read, edited, or changed by a shell command** — deduplicated once per agent session, prioritized by specificity, and budgeted per hook output — pause blind edits once, and lint scopes, tags, and code markers on handover and in CI so records don't rot.
 
+<p align="center">
+  <img src="https://raw.githubusercontent.com/chikipipiki/chochin/main/assets/chochin-hook.gif" alt="Chochin just-in-time ADR hook briefing in action" width="100%" />
+</p>
+
+> **Everybody needs benchmarks — [here are ours](https://github.com/chikipipiki/chochin-benches/blob/main/RESULTS.md).**
+> Reproducible evaluations on unseen real pull requests comparing `baseline`, a hierarchical `docs-tree`, and `chochin` — with held-out upstream tests, automated ADR checks, cache-agnostic prompt-token accounting, and anonymized blind code reviews ([`chikipipiki/chochin-benches`](https://github.com/chikipipiki/chochin-benches)).
+
 ## How It Works
 
 | Lifecycle Hook | What Chochin Does |
 |---|---|
 | **`SessionStart`** *(+ Claude Code `SubagentStart`)* | Orients the agent (and each spawned subagent) on which workspace repos track decisions, how to invoke `chochin`, and to search existing records before introducing new mechanisms. |
-| **Post-read** *(`PostToolUse` / `PreInvocation`)* | Matches ADRs (by `scope` glob or `// ADR <slug>:` marker) and path-scoped rules when the agent reads files directly, via Grep, or through content-showing shell commands (`cat`, `sed -n`, `git diff`, `grep`/`rg`). Injects concise one-line summaries once per agent per repo (search-only hits name matching records without summaries; overflow waits in the session queue). |
+| **Post-read** *(`PostToolUse` / `PreInvocation`)* | Matches ADRs (by `scope` glob or `// ADR <slug>:` marker) and path-scoped rules when the agent reads files directly, via Grep, or through content-showing shell commands (`cat`, `sed -n`, `git diff`, `grep`/`rg`). Injects each record's decision once per agent per repo (search-only hits name matching records without summaries; overflow waits in the session queue). |
 | **Pre-edit** *(`PreToolUse`)* | Deterministic safety net: pauses the first blind edit to a file covered by an unseen ADR once so the agent reads the record before writing, and adds a one-line reminder on the first write naming the records in force. |
 | **Shell writes** *(`PreToolUse` / `PostToolUse` / `Stop`)* | Snapshots timestamps before Bash or PowerShell commands and checks any modified git-listed files afterward (collapsing mass changes above `briefing.mass-change` into one line). Background and cancelled commands are compared on the next `Stop`. |
 | **Handover** *(`Stop`)* | Compares any pending background or cancelled shell commands, then runs `chochin lint` (plus optional near-change long-comment checks on files this session wrote) before an agent finishes on a dirty repo. |
@@ -35,14 +42,18 @@ Most real repos end up with a `README`, `AGENTS.md` / `CLAUDE.md`, `.agents/rule
 - **Cross-harness path-scoped rules:** Chochin reads both `.claude/rules` (`paths:` frontmatter) and `.agents/rules` (`trigger: glob` with `globs:`). For repos used with multiple harnesses, put shared rules in `.agents/rules` (Claude Code does not load `.agents/` natively, so Chochin delivers them there; `.claude/rules` reach `agy` through Chochin).
 - **Fail-open by design:** Repositories without `.chochin.yaml` at their git root are completely untouched, gitignored files never trigger briefings, and unexpected hook errors never block tool calls. See [docs/known-limits.md](https://github.com/chikipipiki/chochin/blob/main/docs/known-limits.md) for shell-parsing rules, briefing budget sizing (`9,000` chars), and harness-specific trade-offs.
 
+<p align="center">
+  <img src="https://raw.githubusercontent.com/chikipipiki/chochin/main/assets/chochin-hono-l2.gif" alt="Chochin catching a real cross-adapter ADR constraint on a Hono PR" width="100%" />
+</p>
+
 ## What It Looks Like
 
-When an agent opens a file covered by an ADR (via `scope` glob or `// ADR <slug>:` marker), Chochin injects a single-line briefing once per session:
+When an agent opens a file covered by an ADR (via `scope` glob or `// ADR <slug>:` marker), Chochin injects its decision once per session:
 
 ```text
 # Agent reads src/auth/session.ts → post-read hook injects:
-Records that apply to what you just read (each is told once; full record: read the file path shown or run `chochin show <slug>`; `chochin for <path>` lists them again):
-  stateless-jwt-sessions  [accepted]  Auth uses stateless signed JWTs — Do not add server-side session storage or cross-middleware state imports.  (docs/chochin/adr/stateless-jwt-sessions.md; scope src/auth/** matches src/auth/session.ts)
+Records that apply to what you just read (told once; open `<slug>.md` or run `chochin show <slug>` only if you need the full record):
+  stateless-jwt-sessions  [accepted]  Auth uses stateless signed JWTs — Do not add server-side session storage or cross-middleware state imports.  (scope src/auth/** matches src/auth/session.ts)
 Follow the accepted records. If the change would contradict one, stop and ask; changing it means superseding it (maintain skill).
 ```
 
@@ -50,16 +61,16 @@ If an agent tries to edit a covered file cold without having seen the ADR yet, `
 
 ```text
 # Agent edits src/payments/webhook.ts cold → PreToolUse pauses once:
-Edit paused once: read the records that apply to src/payments/webhook.ts (...), then send the edit again, changed if it needs to be. These won't pause an edit again this session.
-  idempotent-webhook-handlers  [accepted]  Stripe webhooks must be idempotent — Key deduplication on event.id inside a DB transaction before mutating state.  (docs/chochin/adr/idempotent-webhook-handlers.md; scope src/payments/**)
+Edit paused once: read the records that apply to src/payments/webhook.ts (open `<slug>.md` or run `chochin show <slug>` only if you need the full record), then send the edit again, changed if it needs to be. These won't pause an edit again this session (`chochin for <path>` lists them).
+  idempotent-webhook-handlers  [accepted]  Stripe webhooks must be idempotent — Key deduplication on event.id inside a DB transaction before mutating state.  (scope src/payments/**)
 ```
 
 A file changed by a shell command (`sed -i`, a heredoc, a script) gets the same check once the command finishes:
 
 ```text
 # Agent runs `sed -i 's/retry/backoff/' src/payments/webhook.ts` cold → PostToolUse reports once:
-Records you haven't seen yet apply to src/payments/webhook.ts, which changed while your shell command ran (full record: read the file path shown or run `chochin show <slug>`):
-  idempotent-webhook-handlers  [accepted]  Stripe webhooks must be idempotent — Key deduplication on event.id inside a DB transaction before mutating state.  (docs/chochin/adr/idempotent-webhook-handlers.md; scope src/payments/**)
+Records you haven't seen yet apply to src/payments/webhook.ts, which changed while your shell command ran (open `<slug>.md` or run `chochin show <slug>` only if you need the full record):
+  idempotent-webhook-handlers  [accepted]  Stripe webhooks must be idempotent — Key deduplication on event.id inside a DB transaction before mutating state.  (scope src/payments/**)
 Follow the accepted records. If the change would contradict one, stop and ask; changing it means superseding it (maintain skill).
 If your command did not change a file (another session or tool in this worktree did), say so in one line and carry on; otherwise check your change against these records.
 ```
@@ -188,10 +199,12 @@ Run `npx chochin help` for the complete command reference.
 | Doc | What's inside |
 |---|---|
 | [docs/configuration.md](https://github.com/chikipipiki/chochin/blob/main/docs/configuration.md) | `.chochin.yaml` settings reference, plugin skills (`/chochin:init`, `/chochin:maintain`), and local development commands. |
+| [docs/hook-messages.md](https://github.com/chikipipiki/chochin/blob/main/docs/hook-messages.md) | Reference table and exact templates for every hook notification Chochin emits across the session lifecycle. |
 | [docs/architecture.md](https://github.com/chikipipiki/chochin/blob/main/docs/architecture.md) | Layered codebase map, module inventory, inline & deferred hook flows, session locking, and extension cookbook. |
 | [docs/known-limits.md](https://github.com/chikipipiki/chochin/blob/main/docs/known-limits.md) | Intentional trade-offs, briefing budget sizing (`9,000` chars vs harness caps), and Claude Code / Antigravity limits. |
 | [docs/chochin/adr/](https://github.com/chikipipiki/chochin/tree/main/docs/chochin/adr) | Chochin's own Architecture Decision Records (governed by [docs/chochin/tags.yaml](https://github.com/chikipipiki/chochin/blob/main/docs/chochin/tags.yaml)). |
 | [plugins/chochin/](https://github.com/chikipipiki/chochin/tree/main/plugins/chochin) | Single zero-install plugin package (Claude Code + Antigravity manifests, `hooks.json`, skills, and `lib/chochin.mjs`). |
+| [chochin-benches](https://github.com/chikipipiki/chochin-benches) | Reproducible real-PR benchmark suite comparing `baseline`, `docs-tree`, and `chochin` ([RESULTS.md](https://github.com/chikipipiki/chochin-benches/blob/main/RESULTS.md)). |
 
 ## Development
 

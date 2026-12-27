@@ -136,12 +136,12 @@ const handleAgy = (
 ): string => new AgyAdapter(opts).handle(event, input)
 
 describe("pre-edit hook (claude)", () => {
-  it("lists a record whose scope covers the file, with file path, reason, and follow rule", () => {
+  it("lists a record whose scope covers the file, with reason and follow rule", () => {
     const r = repo().write("docs/chochin/adr/by-scope.md", record({ title: "By scope", scope: ["src/**/*.cs"] }))
     const context = claudePreEdit(edit(r, "src/service.cs"), { stateDir: stateDir() })
     expect(context.split("\n")).toEqual([
-      "Edit paused once: read the records that apply to src/service.cs (full record: read the file path shown or run `chochin show <slug>`), then send the edit again, changed if it needs to be. These won't pause an edit again this session (`chochin for <path>` lists them).",
-      "  by-scope  [accepted]  By scope — Do the thing.  (docs/chochin/adr/by-scope.md; scope src/**/*.cs)",
+      "Edit paused once: read the records that apply to src/service.cs (open `<slug>.md` or run `chochin show <slug>` only if you need the full record), then send the edit again, changed if it needs to be. These won't pause an edit again this session (`chochin for <path>` lists them).",
+      "  by-scope  [accepted]  By scope — Do the thing. Then more.  (scope src/**/*.cs)",
       "Follow the accepted records. If the change would contradict one, stop and ask; changing it means superseding it (chochin:maintain skill).",
     ])
   })
@@ -152,7 +152,7 @@ describe("pre-edit hook (claude)", () => {
       .write("web/x.ts", "")
       .write("src/service.cs", "// ADR by-marker: why\n")
     expect(claudePreEdit(edit(r, "src/service.cs"), { stateDir: stateDir() })).toContain(
-      "(docs/chochin/adr/by-marker.md; marker src/service.cs:1)",
+      "(marker src/service.cs:1)",
     )
   })
 
@@ -211,7 +211,7 @@ describe("pre-edit hook (claude)", () => {
     const out = JSON.parse(raw) as ClaudeHookOutput
     expect(out.hookSpecificOutput).toMatchObject({ hookEventName: "PreToolUse", permissionDecision: "deny" })
     expect(out.hookSpecificOutput?.permissionDecisionReason).toContain("nb  [accepted]")
-    expect(out.hookSpecificOutput?.permissionDecisionReason).toContain("docs/chochin/adr/nb.md")
+    expect(out.hookSpecificOutput?.permissionDecisionReason).toContain("(scope notebooks/**)")
   })
 
   it.each<[string, (r: RepoFixture) => ClaudeHookInput]>([
@@ -225,11 +225,11 @@ describe("pre-edit hook (claude)", () => {
 })
 
 describe("post-read hook (claude)", () => {
-  it("briefs on the records for a file read with Read, including repo-relative ADR file path", () => {
+  it("briefs on the records for a file read with Read", () => {
     const r = repo().write("docs/chochin/adr/a.md", record({ title: "A" }))
     expect(claudePostRead(read(r, "src/service.cs"), { stateDir: stateDir() }).split("\n")).toEqual([
-      "Records that apply to what you just read (each is told once; full record: read the file path shown or run `chochin show <slug>`; `chochin for <path>` lists them again):",
-      "  a  [accepted]  A — Do the thing.  (docs/chochin/adr/a.md; scope src/** matches src/service.cs)",
+      "Records that apply to what you just read (told once; open `<slug>.md` or run `chochin show <slug>` only if you need the full record):",
+      "  a  [accepted]  A — Do the thing. Then more.  (scope src/** matches src/service.cs)",
       "Follow the accepted records. If the change would contradict one, stop and ask; changing it means superseding it (chochin:maintain skill).",
     ])
   })
@@ -250,7 +250,7 @@ describe("post-read hook (claude)", () => {
       const out = claudePostRead(bash(r, "sed -n 1,60p src/lib/theme-utils.ts; cat src/queries/themes.ts"), {
         stateDir: stateDir(),
       })
-      expect(storeLine(out)).toContain("(docs/chochin/adr/store.md; scope src/queries/** matches src/queries/themes.ts)")
+      expect(storeLine(out)).toContain("(scope src/queries/** matches src/queries/themes.ts)")
       expect(storeLine(out)).not.toContain("src/stores/**")
       expect(storeLine(out)).not.toContain("theme-utils")
     })
@@ -258,7 +258,7 @@ describe("post-read hook (claude)", () => {
     it("a marker names its file and line; a glob that matched nothing is not named", () => {
       const r = cms()
       const out = claudePostRead(read(r, "src/lib/marked.ts"), { stateDir: stateDir() })
-      expect(storeLine(out)).toContain("(docs/chochin/adr/store.md; marker src/lib/marked.ts:1)")
+      expect(storeLine(out)).toContain("(marker src/lib/marked.ts:1)")
     })
 
     it("a briefing queued by one read still names its file when a later read tells it", () => {
@@ -284,7 +284,7 @@ describe("post-read hook (claude)", () => {
         .commit()
       const out = claudePostRead(bash(r, "cat src/a.ts src/b.ts src/c.ts"), { stateDir: stateDir() })
       expect(out).toContain("scope src/** matches src/a.ts, src/b.ts and 1 more)")
-      expect(claudePreEdit(edit(r, "src/a.ts"), { stateDir: stateDir() })).toContain("(docs/chochin/adr/a.md; scope src/**)")
+      expect(claudePreEdit(edit(r, "src/a.ts"), { stateDir: stateDir() })).toContain("(scope src/**)")
     })
   })
 
@@ -961,11 +961,9 @@ describe("Antigravity (agy) adapter & deferred delivery", () => {
       // agy's queue is how every read is told, at the next turn: it keeps the plain header.
       expect(text?.startsWith("Records that apply to what you just read")).toBe(true)
       expect(text).toContain("a  [accepted]")
-      expect(text).toContain("docs/chochin/adr/a.md")
       expect(text).toContain("b  [accepted]")
-      expect(text).toContain("docs/chochin/adr/b.md")
       expect(text).toContain("c  [accepted]")
-      expect(text).toContain("docs/chochin/adr/c.md")
+      expect(text).not.toContain("docs/chochin/adr/")
 
       const afterFlush = store.read(conv)
       expect(afterFlush.pending).toEqual([])
@@ -1013,7 +1011,7 @@ describe("Antigravity (agy) adapter & deferred delivery", () => {
       ) as AgyDecisionOutput
       expect(denyOut.decision).toBe("deny")
       expect(denyOut.reason).toContain("a  [accepted]")
-      expect(denyOut.reason).toContain("docs/chochin/adr/a.md")
+      expect(denyOut.reason).toContain("(scope src/**)")
       // H4: the pause carries what was queued, ahead of its own records; the record told by the pause is not repeated.
       expect(denyOut.reason).toContain("--- .agents/rules/src.md")
       const reason = denyOut.reason ?? ""

@@ -40,6 +40,8 @@ Instead of loading monolithic `AGENTS.md` / `CLAUDE.md` files on every turn, Cho
 
 - **Repository & full documentation:** https://github.com/chikipipiki/chochin
 - **Configuration reference:** https://github.com/chikipipiki/chochin/blob/main/docs/configuration.md
+- **Hook messages reference:** https://github.com/chikipipiki/chochin/blob/main/docs/hook-messages.md
 - **Known limits & trade-offs:** https://github.com/chikipipiki/chochin/blob/main/docs/known-limits.md
+- **Benchmarks & results:** https://github.com/chikipipiki/chochin-benches/blob/main/RESULTS.md
 - **CLI on npm:** `npx chochin lint` (https://www.npmjs.com/package/chochin)
 - **License:** [Apache-2.0](https://github.com/chikipipiki/chochin/blob/main/LICENSE)

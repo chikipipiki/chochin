@@ -157,7 +157,7 @@ describe("background shell commands are checked at Stop (G3)", () => {
     const next = s.foreground("true", "tu-2", () => {}).hookSpecificOutput?.additionalContext ?? ""
     const lines = next.split("\n")
     expect(lines[0]).toBe(
-      "src/gen.ts changed while your background shell command ran; these records apply (full record: read the file path shown or run `chochin show <slug>`):",
+      "src/gen.ts changed while your background shell command ran; these records apply (open `<slug>.md` or run `chochin show <slug>` only if you need the full record):",
     )
     expect(next).toContain("a  [accepted]  Decision A")
     expect(lines.at(-1)).toBe("If your command did not change a file (another session or tool in this worktree did), say so in one line and carry on; otherwise check your change against these records.")

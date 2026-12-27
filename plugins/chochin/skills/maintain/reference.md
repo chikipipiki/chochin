@@ -50,9 +50,9 @@ superseded-by: null
 ## Reuse
 ```
 
-An undecided record has `Context`, `Options` and `Current state` instead. The first sentence of `Decision`
-(of `Context`, when undecided) is the summary line that `list`, `search`, `for` and the hook briefings print:
-keep that sentence short and self-contained (it never ends inside a code span, and is cut at 300 characters). In code, a
+An undecided record has `Context`, `Options` and `Current state` instead. Hook briefings print `Decision`
+(`Context`, when undecided), cut at 1,200 characters; `list`, `search` and `for` print its first sentence
+(never ending inside a code span, cut at 300 characters). In code, a
 one-line `ADR <slug>: <why>` comment marks a place that enforces a record (`marker:` in `.chochin.yaml` can
 change the word).
 
@@ -61,6 +61,7 @@ change the word).
 A tag names a **concern that cuts across directories**: `auth`, `persistence`, `billing`. A directory is
 `scope`'s job, a technology is `search`'s job, and a ticket is never a tag. Each tag in `tags.yaml`
 (`docs/chochin/tags.yaml` by default) has `covers` (what it's about) and `keywords` (the words someone would search with); a search
-word that is a keyword finds every record with that tag. The keywords grow from searches that missed. A record whose
-scope is broad (more tracked files than `briefing.broad-files`) is told after a read only when the file mentions one of
-its tags' keywords, matched the way `search` matches them (plurals, and parts of `camelCase` or `snake_case` names).
+word that is a keyword finds every record with that tag. The keywords grow from searches that missed. Broad records (more tracked files than `briefing.broad-files`) are briefed
+after a read by default (`briefing.broad-on-read: all`, ordered after narrower records); under `keywords`, they brief on
+read only when the file mentions one of their tags' keywords, matched the way `search` matches them (plurals, and parts
+of `camelCase` or `snake_case` names); under `skip`, they wait for the edit pause.

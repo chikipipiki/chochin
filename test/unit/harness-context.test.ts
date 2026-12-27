@@ -83,7 +83,7 @@ describe("SubagentStart (Claude Code)", () => {
         tool_input: { file_path: join(r.root, "src/a.ts") },
         tool_response: {},
       } satisfies ClaudeHookInput)
-    expect(read("sub")).toContain("docs/chochin/adr/a.md")
+    expect(read("sub")).toContain("a  [accepted]")
 
     const out = JSON.parse(
       adapter().handle("subagent-start", { session_id: "s", agent_id: "sub", cwd: r.root }),

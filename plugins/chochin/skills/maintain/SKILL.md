@@ -128,15 +128,17 @@ skips a word that already finds the tag.
   form state"), not the topic ("Server state"). An undecided record's title is its question.
 - **Current state** (undecided) has one bullet per option the code follows, each naming the files that follow
   it. When the record is resolved, the bullets of the options that lost are the migration list.
-- **Decision** states only what was decided, in one or two sentences someone can apply. If you inferred
-  more ("so the worker must retry too"), that's a question for the user, not a sentence in the record.
+- **Decision** states what was decided in a few short sentences someone can apply directly (sentence 1 is the
+  summary line). State the rule, not a narrow coding idiom unless that idiom is itself the rule, and don't
+  leave a binding requirement only in `Consequences` or `Reuse`. If you inferred more ("so the worker must
+  retry too"), that's a question for the user, not a sentence in the record.
 - **Why** gives the reasons the user gave or the code shows; each rejected alternative gets one line. A
   reason the user didn't give and the code doesn't show is yours: name it as yours in your handover.
 - **Consequences** says what follows, including the costs.
 - **Reuse** names what a fresh session would build from scratch, and what to use instead.
-- **Exemplars** are the 1–3 pieces of code to copy, not an inventory. Scope is where the decision applies,
-  including the code a Reuse or Consequences bullet tells what to do: a change there is briefed only if
-  its path is in scope.
+- **Exemplars** are the 1–3 pieces of code to copy, not an inventory. Scope is only the paths where the rule
+  applies (not wider parent folders whose siblings don't share it), plus any path a Reuse or Consequences
+  bullet tells what to do: a change there is briefed only if its path is in scope.
 - **Write the present.** No ticket numbers (`PROJ-123`), commit hashes, dates or "before X / used to". A
   design that was replaced goes in Why as a rejected alternative, in the present tense ("Rejected: a shared
   regex router: every new endpoint needs another regex rule").

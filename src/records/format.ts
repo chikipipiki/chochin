@@ -1,9 +1,15 @@
 import type { ApplicableResult, ChangedRecord } from "./match.ts"
 import type { AdrRecord } from "./record.ts"
 
-/** One-line summary format used by `list`, `search`, `for`, and hook briefings. */
+/** One-line summary format used by `list`, `search`, `for`, and PR comments. */
 export function formatLine(r: AdrRecord): string {
   const s = r.summary
+  return `${r.slug}  [${r.status}]  ${r.title}${s ? ` — ${s}` : ""}`
+}
+
+/** Hook briefing line: includes the full `## Decision` (or `## Context` for undecided), capped at BRIEFING_DECISION_MAX. */
+export function formatBriefingLine(r: AdrRecord): string {
+  const s = r.briefingSummary
   return `${r.slug}  [${r.status}]  ${r.title}${s ? ` — ${s}` : ""}`
 }
 

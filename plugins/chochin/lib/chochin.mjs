@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// chochin 1.0.4
+// chochin 1.0.5
 import { createRequire } from "node:module"; const require = createRequire(import.meta.url);
 var __create = Object.create;
 var __defProp = Object.defineProperty;
@@ -9505,7 +9505,8 @@ var COMMENT_DEFAULTS = {
   exempt: []
 };
 var BRIEFING_DEFAULTS = {
-  broadFiles: 150,
+  broadFiles: 30,
+  broadOnRead: "all",
   massChange: 30
 };
 var DEFAULTS = {
@@ -9592,7 +9593,8 @@ function readComments(value, errors) {
   }
   return { comments, ruleErrorIndex };
 }
-var BRIEFING_KEYS = ["broad-files", "mass-change"];
+var BRIEFING_KEYS = ["broad-files", "broad-on-read", "mass-change"];
+var BROAD_ON_READ_VALUES = ["all", "keywords", "skip"];
 function readBriefing(value, errors) {
   const briefing = { ...BRIEFING_DEFAULTS };
   if (value === null) return briefing;
@@ -9604,6 +9606,12 @@ function readBriefing(value, errors) {
     if (key === "broad-files") {
       if (isInt(v, 0)) briefing.broadFiles = v;
       else errors.push(`briefing.${key} must be a whole number of at least 0`);
+    } else if (key === "broad-on-read") {
+      if (typeof v === "string" && BROAD_ON_READ_VALUES.includes(v)) {
+        briefing.broadOnRead = v;
+      } else {
+        errors.push(`briefing.${key} must be one of: ${BROAD_ON_READ_VALUES.join(", ")}`);
+      }
     } else if (key === "mass-change") {
       if (isInt(v, 1)) briefing.massChange = v;
       else errors.push(`briefing.${key} must be a whole number of at least 1`);
@@ -9818,6 +9826,7 @@ function sectionContent(body) {
   return body.replace(/<!--[\s\S]*?-->/g, "").trim();
 }
 var SUMMARY_MAX = 300;
+var BRIEFING_DECISION_MAX = 1200;
 function codeSpans(text) {
   const runs = [];
   for (const m of text.matchAll(/`+/g)) runs.push([m.index, m[0].length]);
@@ -9831,17 +9840,10 @@ function codeSpans(text) {
   }
   return spans;
 }
-function summaryLine(flat) {
-  const spans = codeSpans(flat);
+function truncateLine(line, max, spans) {
+  if (line.length <= max) return line;
   const spanAt = (i) => spans.find(([s, e]) => i >= s && i < e);
-  let line = flat;
-  for (const m of flat.matchAll(/[.!?](?=\s|$)/g)) {
-    if (spanAt(m.index)) continue;
-    line = flat.slice(0, m.index + 1);
-    break;
-  }
-  if (line.length <= SUMMARY_MAX) return line;
-  const limit = SUMMARY_MAX - 2;
+  const limit = max - 2;
   let cut = line.lastIndexOf(" ", limit);
   if (cut <= 0) cut = limit;
   let head = line.slice(0, cut).trimEnd();
@@ -9851,6 +9853,20 @@ function summaryLine(flat) {
     head += ticks;
   }
   return `${head}\u2026`;
+}
+function summaryLine(flat) {
+  const spans = codeSpans(flat);
+  const spanAt = (i) => spans.find(([s, e]) => i >= s && i < e);
+  let line = flat;
+  for (const m of flat.matchAll(/[.!?](?=\s|$)/g)) {
+    if (spanAt(m.index)) continue;
+    line = flat.slice(0, m.index + 1);
+    break;
+  }
+  return truncateLine(line, SUMMARY_MAX, spans);
+}
+function decisionLine(flat) {
+  return truncateLine(flat, BRIEFING_DECISION_MAX, codeSpans(flat));
 }
 function isRecordStatus(value) {
   return typeof value === "string" && STATUSES.includes(value);
@@ -9938,6 +9954,12 @@ var AdrRecord = class _AdrRecord {
     if (!s) return "";
     const paragraph = sectionContent(s.body).split(/\n\s*\n/)[0] ?? "";
     return summaryLine(paragraph.replace(/\s+/g, " ").trim());
+  }
+  /** Full `## Decision` (or `## Context` for an undecided record) flattened for hook briefings. */
+  get briefingSummary() {
+    const s = this.section(this.status === "undecided" ? "Context" : "Decision");
+    if (!s) return "";
+    return decisionLine(sectionContent(s.body).replace(/\s+/g, " ").trim());
   }
   get tags() {
     return Array.isArray(this.fm.tags) ? this.fm.tags.filter((t) => typeof t === "string") : [];
@@ -12872,6 +12894,10 @@ function formatLine(r) {
   const s = r.summary;
   return `${r.slug}  [${r.status}]  ${r.title}${s ? ` \u2014 ${s}` : ""}`;
 }
+function formatBriefingLine(r) {
+  const s = r.briefingSummary;
+  return `${r.slug}  [${r.status}]  ${r.title}${s ? ` \u2014 ${s}` : ""}`;
+}
 function formatStaleTarget(record) {
   const next = record.supersededBy;
   return record.status === "superseded" && next ? `superseded by ${next}` : record.status;
@@ -12986,12 +13012,20 @@ function specificFirst(root, applicable, mode, files) {
   });
   if (mode !== "read") return ordered;
   let broadFiles = BRIEFING_DEFAULTS.broadFiles;
+  let broadOnRead = BRIEFING_DEFAULTS.broadOnRead;
   try {
-    broadFiles = readConfig(root).config.briefing.broadFiles;
+    const cfg = readConfig(root).config.briefing;
+    broadFiles = cfg.broadFiles;
+    broadOnRead = cfg.broadOnRead;
   } catch {
   }
+  if (broadOnRead === "all") return ordered;
   const broad = ordered.filter((a) => tier(a) >= 1 && breadth(a) > broadFiles);
   if (broad.length === 0) return ordered;
+  if (broadOnRead === "skip") {
+    const dropped2 = new Set(broad);
+    return ordered.filter((a) => !dropped2.has(a));
+  }
   let vocab = null;
   try {
     vocab = Vocabulary.load(root);
@@ -13053,7 +13087,7 @@ var AdrBriefingSource = class {
         ...guidance2.length > 0 ? { marks: guidance2 } : {},
         data: {
           entry: "adr",
-          line: `  ${formatLine(record)}  (${record.file}; ${reasons.join("; ")})`,
+          line: `  ${formatBriefingLine(record)}  (${reasons.join("; ")})`,
           status: record.status
         }
       });
@@ -13093,23 +13127,21 @@ var AdrBriefingSource = class {
     }
     if (adrItems.length === 0 && staleLines.length === 0 && listedLines.length === 0) return null;
     const out = [];
-    const fullRecord = `full record: read the file path shown or run \`${ctx.cliCmd} show <slug>\``;
+    const fullRecord = `open \`<slug>.md\` or run \`${ctx.cliCmd} show <slug>\` only if you need the full record`;
     if (opts.mode === "edit") {
       out.push(
         `Edit paused once: read the records that apply to ${opts.rel || "this file"} (${fullRecord}), then send the edit again, changed if it needs to be. These won't pause an edit again this session (\`${ctx.cliCmd} for <path>\` lists them).`
       );
     } else if (adrItems.length > 0 || staleLines.length > 0) {
       const what = opts.earlier ? "files read earlier" : "what you just read";
-      out.push(
-        `Records that apply to ${what} (each is told once; ${fullRecord}; \`${ctx.cliCmd} for <path>\` lists them again):`
-      );
+      out.push(`Records that apply to ${what} (told once; ${fullRecord}):`);
     }
     for (const item of adrItems) out.push(item.line);
     for (const line of staleLines) out.push(line);
     if (listedLines.length > 0) {
       const what = opts.earlier ? "a search printed lines of earlier" : "your search printed lines of";
       out.push(
-        `Records that apply to the files ${what}, named only (\`${ctx.cliCmd} show <slug>\` shows one; reading such a file whole tells it, and the first edit under it pauses with it):`,
+        `Records that apply to the files ${what}, named only (reading a file whole briefs it, and the first edit under it pauses with it; \`${ctx.cliCmd} show <slug>\` if needed):`,
         ...listedLines
       );
     }
@@ -14377,7 +14409,7 @@ function renderShellChange(items, sources, ctx, label, {
     if (rendered) body.push(...rendered.split("\n").slice(1));
   }
   if (body.length === 0) return null;
-  const fullRecord = `full record: read the file path shown or run \`${ctx.cliCmd} show <slug>\``;
+  const fullRecord = `open \`<slug>.md\` or run \`${ctx.cliCmd} show <slug>\` only if you need the full record`;
   const command = `your ${background ? "background " : ""}shell command`;
   return [
     // A block says why it stops the agent: these records are new to it.
@@ -14917,8 +14949,8 @@ var CONFIG_TEMPLATE = `# chochin: architecture decision records kept in this rep
 
 # How hooks brief agents on the records for what they read and edit.
 # briefing:
-#   broad-files: ${BRIEFING_DEFAULTS.broadFiles}             # a record whose scope matches more tracked files is told after a read
-#                                # only when the file mentions one of its tags' keywords
+#   broad-files: ${BRIEFING_DEFAULTS.broadFiles}              # a record whose scope matches more tracked files is broad
+#   broad-on-read: ${BRIEFING_DEFAULTS.broadOnRead}          # broad records after a read: all, keywords, or skip (edit pause still catches skipped ones)
 #   mass-change: ${BRIEFING_DEFAULTS.massChange}              # a shell call that changed more files is told in one line, no records
 `;
 var TAGS_TEMPLATE = `# The tag vocabulary. Each tag says what it covers and the words that find it; chochin search

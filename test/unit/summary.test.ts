@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { AdrRecord, SUMMARY_MAX, summaryLine } from "../../src/records/record.ts"
+import { AdrRecord, BRIEFING_DECISION_MAX, SUMMARY_MAX, decisionLine, summaryLine } from "../../src/records/record.ts"
 import { record } from "../fixture.ts"
 
 const summaryOf = (decision: string): string =>
@@ -42,5 +42,21 @@ describe("record summary line", () => {
 
   it("leaves short lines without a sentence end whole", () => {
     expect(summaryLine("No full stop here")).toBe("No full stop here")
+  })
+})
+
+describe("record briefing decision line", () => {
+  it("keeps multiple sentences and paragraphs from Decision", () => {
+    const decision = "First rule.\n\nSecond rule.\n\nThird rule for ambient types."
+    const rec = AdrRecord.parse("x", "docs/chochin/adr/x.md", record({ decision }))
+    expect(rec.summary).toBe("First rule.")
+    expect(rec.briefingSummary).toBe("First rule. Second rule. Third rule for ambient types.")
+  })
+
+  it("caps very long decisions at BRIEFING_DECISION_MAX with an ellipsis", () => {
+    const long = `${"word ".repeat(350).trim()}.`
+    const line = decisionLine(long)
+    expect(line.length).toBeLessThanOrEqual(BRIEFING_DECISION_MAX)
+    expect(line.endsWith("word…")).toBe(true)
   })
 })

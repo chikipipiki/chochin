@@ -28,7 +28,7 @@ Chochin is designed to fail open, avoid blocking normal development flows, and r
   - `git diff --exit-code` counts as a read; content commands outside the allow-list (`zcat`, `view`, custom aliases) do not.
   - Multi-file searches (`grep`, `rg`, `git grep`) and bare `git diff` read only files named in their output (and name matching records without summaries on both harnesses); with `-h` / `--no-filename`, every named file counts once a non-error line prints.
   - A record file counts as read only when viewed whole (`Read`, `cat`, or `chochin show`, including `node "<bundle>" show` in PowerShell) by a command that succeeded — a search hit, `head`, or failed `show` leaves the first edit under it paused.
-  - Broad-scope records (over `briefing.broad-files`) with no tags or no matching tag keywords in the file are briefed only at the pre-edit pause.
+  - Broad-scope records (over `briefing.broad-files`) are briefed on whole-file read by default (`briefing.broad-on-read: all`, ordered after narrower records). When configured to `keywords` (when the file has no matching tag keywords) or `skip`, they wait for the pre-edit pause or shell-change check instead.
 - **PowerShell (Windows):** PowerShell reads do not parse command stdout or expand wildcards. `git grep`, bare `git diff`, `Select-String -Path src/*.ts`, and `Get-Content src/*.ts` brief nothing there; only explicitly named file paths count.
 
 ## Claude Code Specifics

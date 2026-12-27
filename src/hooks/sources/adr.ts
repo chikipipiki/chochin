@@ -3,7 +3,7 @@ import { join } from "node:path"
 import picomatch from "picomatch"
 import { BRIEFING_DEFAULTS, readConfig } from "../../core/config.ts"
 import { breadthOf, scopeBreadths } from "../../records/breadth.ts"
-import { formatLine, formatStaleTarget } from "../../records/format.ts"
+import { formatBriefingLine, formatStaleTarget } from "../../records/format.ts"
 import { applicableTo, type Applicable } from "../../records/match.ts"
 import { RecordRepository } from "../../records/repository.ts"
 import { buildStemSet, matchesTerm } from "../../vocab/stem.ts"
@@ -85,8 +85,10 @@ interface Searchable {
 /**
  * Orders applicable records specific-first: marker matches, then undecided records, then accepted scope matches
  * from the fewest tracked files matched to the most (ties keep newest first). On a read, a record matched only by a
- * broad scope (more than `briefing.broad-files` tracked files), undecided or accepted, is kept only when a read file
- * it applies to mentions a keyword of one of its tags. Breadth failures fail open (no reordering, no filtering).
+ * broad scope (more than `briefing.broad-files` tracked files), undecided or accepted, is kept by default
+ * (`briefing.broad-on-read: all`), kept only when a read file it applies to mentions a keyword of one of its tags
+ * (`briefing.broad-on-read: keywords`), or skipped (`briefing.broad-on-read: skip`). Breadth failures fail open
+ * (no reordering, no filtering).
  */
 function specificFirst(
   root: string,
@@ -112,14 +114,22 @@ function specificFirst(
   if (mode !== "read") return ordered
 
   let broadFiles = BRIEFING_DEFAULTS.broadFiles
+  let broadOnRead = BRIEFING_DEFAULTS.broadOnRead
   try {
-    broadFiles = readConfig(root).config.briefing.broadFiles
+    const cfg = readConfig(root).config.briefing
+    broadFiles = cfg.broadFiles
+    broadOnRead = cfg.broadOnRead
   } catch {
-    // Keep the default.
+    // Keep the defaults.
   }
   // CHOCHIN briefed-in-proportion-across-harnesses: an undecided record is filtered too; the edit pause stays unfiltered.
+  if (broadOnRead === "all") return ordered
   const broad = ordered.filter((a) => tier(a) >= 1 && breadth(a) > broadFiles)
   if (broad.length === 0) return ordered
+  if (broadOnRead === "skip") {
+    const dropped = new Set(broad)
+    return ordered.filter((a) => !dropped.has(a))
+  }
 
   let vocab: Vocabulary | null = null
   try {
@@ -200,7 +210,7 @@ export class AdrBriefingSource implements BriefingSource {
         ...(guidance.length > 0 ? { marks: guidance } : {}),
         data: {
           entry: "adr",
-          line: `  ${formatLine(record)}  (${record.file}; ${reasons.join("; ")})`,
+          line: `  ${formatBriefingLine(record)}  (${reasons.join("; ")})`,
           status: record.status,
         },
       })
@@ -249,23 +259,21 @@ export class AdrBriefingSource implements BriefingSource {
     if (adrItems.length === 0 && staleLines.length === 0 && listedLines.length === 0) return null
 
     const out: string[] = []
-    const fullRecord = `full record: read the file path shown or run \`${ctx.cliCmd} show <slug>\``
+    const fullRecord = `open \`<slug>.md\` or run \`${ctx.cliCmd} show <slug>\` only if you need the full record`
     if (opts.mode === "edit") {
       out.push(
         `Edit paused once: read the records that apply to ${opts.rel || "this file"} (${fullRecord}), then send the edit again, changed if it needs to be. These won't pause an edit again this session (\`${ctx.cliCmd} for <path>\` lists them).`,
       )
     } else if (adrItems.length > 0 || staleLines.length > 0) {
       const what = opts.earlier ? "files read earlier" : "what you just read"
-      out.push(
-        `Records that apply to ${what} (each is told once; ${fullRecord}; \`${ctx.cliCmd} for <path>\` lists them again):`,
-      )
+      out.push(`Records that apply to ${what} (told once; ${fullRecord}):`)
     }
     for (const item of adrItems) out.push(item.line)
     for (const line of staleLines) out.push(line)
     if (listedLines.length > 0) {
       const what = opts.earlier ? "a search printed lines of earlier" : "your search printed lines of"
       out.push(
-        `Records that apply to the files ${what}, named only (\`${ctx.cliCmd} show <slug>\` shows one; reading such a file whole tells it, and the first edit under it pauses with it):`,
+        `Records that apply to the files ${what}, named only (reading a file whole briefs it, and the first edit under it pauses with it; \`${ctx.cliCmd} show <slug>\` if needed):`,
         ...listedLines,
       )
     }
